@@ -1,0 +1,29 @@
+@page "/uygulama/strateji"
+@layout AppLayout
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject IEngineClient Engine
+
+<PageTitle>Alpheon — Strateji laboratuvarı</PageTitle>
+<div class="workspace-head"><div><p class="eyebrow">Strateji laboratuvarı</p><h1>Adayı, kontrolünden ayrı oku.</h1><p>1H+4H profil yalnızca aynı veri kesiminde ve maliyet sonrası sonuçla karşılaştırılır.</p></div><span class="badge @(Accepted?"badge--good":"badge--bad")">@(Accepted?"Sağlamlık suite’ine kabul":"Paper adayı değil")</span></div>
+@if(comparison is null){<div class="page-loading">Aynı-kesit karşılaştırması okunuyor…</div>}else if(!comparison.Available){<div class="error-banner">@(comparison.Status ?? "Karşılaştırma raporu bulunamadı.")</div>}else{
+<article class="surface"><div class="surface-head"><div><h2>Aynı-kesit karşılaştırması</h2><p>@Generated · @DataRange</p></div></div><div class="strategy-compare">
+    <StrategyProfileCard Name="1H + 4H aday V2" Kind="ADAY" Trades='@Metric("candidate_v2_1h_4h","trades")' NetPnl='@Metric("candidate_v2_1h_4h","net_pnl")' ProfitFactor='@Metric("candidate_v2_1h_4h","profit_factor")' Expectancy='@Metric("candidate_v2_1h_4h","expectancy")' WinRate='@Metric("candidate_v2_1h_4h","win_rate")' Drawdown='@Metric("candidate_v2_1h_4h","max_drawdown")' />
+    <StrategyProfileCard Name="4H kontrol grubu" Kind="KONTROL" Trades='@Metric("control_4h","trades")' NetPnl='@Metric("control_4h","net_pnl")' ProfitFactor='@Metric("control_4h","profit_factor")' Expectancy='@Metric("control_4h","expectancy")' WinRate='@Metric("control_4h","win_rate")' Drawdown='@Metric("control_4h","max_drawdown")' />
+</div></article>
+<div class="workspace-grid"><article class="surface"><div class="surface-head"><div><h2>Doğru yorum</h2><p>İşlem sayısı tek başına başarı değildir</p></div></div><div class="timeline"><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Aday daha az işlem üretti</h3><p>69 işleme karşı kontrol 77 işlem üretti; hedeflenen sıklık artışı oluşmadı.</p></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Maliyet sonrası avantaj yok</h3><p>Adayın net PnL ve beklentisi negatif; kontrol pozitif olsa da PF 1,20 kapısını geçemiyor.</p></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Asıl arıza stop dağılımında</h3><p>Adayda 40 stop yaklaşık −384 USDT üretirken trailing çıkışlar yaklaşık +348 USDT sağlıyor. Giriş kalitesi ve stop ölçeği birlikte yeniden tasarlanmalı.</p></div></div></div></article>
+<article class="surface"><div class="surface-head"><div><h2>Kabul kapıları</h2><p>Üç yıllık sonuç</p></div></div><div class="gate-list">@foreach(var check in Checks){<div class="gate-row"><span>@CheckLabel(check.Key)</span><span class="gate-icon" data-pass="@check.Value.ToString().ToLowerInvariant()"></span></div>}</div></article></div>}
+
+@code {
+    private StrategyComparisonDto? comparison;
+    protected override async Task OnInitializedAsync()=>comparison=await Engine.GetStrategyComparisonAsync();
+    private bool Accepted=>RootBool("accepted_for_robustness_suite");
+    private string Generated=>RootString("generated_at") is {Length:>0} raw&&DateTimeOffset.TryParse(raw,out var dt)?Formatters.DateTime(dt):"—";
+    private string DataRange=>$"{RootString("data_start").Split(' ')[0]} – {RootString("data_end").Split(' ')[0]}";
+    private Dictionary<string,bool> Checks { get { var result=new Dictionary<string,bool>();if(GetRoot("comparison_checks") is {ValueKind:System.Text.Json.JsonValueKind.Object} item)foreach(var p in item.EnumerateObject())result[p.Name]=p.Value.ValueKind==System.Text.Json.JsonValueKind.True;return result;} }
+    private System.Text.Json.JsonElement? GetRoot(string key)=>comparison?.Data?.TryGetValue(key,out var value)==true?value:null;
+    private string RootString(string key)=>GetRoot(key)?.GetString()??"";
+    private bool RootBool(string key)=>GetRoot(key)?.ValueKind==System.Text.Json.JsonValueKind.True;
+    private decimal Metric(string profile,string key){var profiles=GetRoot("profiles");if(profiles is null||!profiles.Value.TryGetProperty(profile,out var p)||!p.TryGetProperty(key,out var v))return 0;return v.TryGetDecimal(out var d)?d:(decimal)v.GetDouble();}
+    private string CheckLabel(string key)=>key switch{"minimum_150_trades"=>"En az 150 kapanmış işlem","positive_net_pnl"=>"Pozitif net PnL","positive_expectancy"=>"Pozitif beklenti","profit_factor_at_least_1_20"=>"Profit factor ≥ 1,20","max_drawdown_at_most_10_percent"=>"Maksimum drawdown ≤ %10","accounting_error_at_most_0_01"=>"Muhasebe farkı ≤ 0,01 USDT","zero_risk_violations"=>"Sıfır risk ihlali","symbol_contribution_at_most_50_percent"=>"Coin yoğunluğu ≤ %50","more_trades_than_4h_control"=>"Kontrolden fazla işlem","risk_adjusted_result_at_least_90_percent_of_control"=>"Kontrolün risk-düzeltilmiş sonucuna yakın",_=>key.Replace('_',' ')};
+}

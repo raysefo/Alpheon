@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <meta name="description" content="Alpheon, maliyet sonrası performansı ve risk kapılarını görünür kılan paper trading araştırma platformudur.">
+  <title>Alpheon — Stratejini kanıtla, sonra çalıştır</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#icerik">İçeriğe geç</a>
+  <header class="site-nav" aria-label="Ana menü">
+    <div class="site-nav__inner shell">
+      <a class="brand" href="/" aria-label="Alpheon ana sayfa"><span class="brand-mark" aria-hidden="true"></span><span>Alpheon</span></a>
+      <nav class="nav-links" aria-label="Sayfa bağlantıları">
+        <a href="#nasil-calisir">Nasıl çalışır</a><a href="#guven">Risk yaklaşımı</a><a href="/fiyatlandirma">Fiyatlandırma</a>
+      </nav>
+      <div class="nav-actions"><a class="button button--ghost" href="/giris">Giriş yap</a><a class="button" href="/kayit">Ücretsiz başla <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></div>
+      <button class="menu-button" type="button" aria-label="Menüyü aç" aria-expanded="false" data-menu-button><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg></button>
+    </div>
+  </header>
+  <div class="mobile-menu" data-mobile-menu data-open="false" aria-hidden="true">
+    <div class="mobile-menu__head"><a class="brand" href="/"><span class="brand-mark"></span>Alpheon</a><button class="menu-button" type="button" aria-label="Menüyü kapat" data-menu-close><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <a href="#nasil-calisir">Nasıl çalışır</a><a href="#guven">Risk yaklaşımı</a><a href="/fiyatlandirma">Fiyatlandırma</a><a href="/giris">Giriş yap</a><a class="button" href="/kayit">Ücretsiz başla</a>
+  </div>
+
+  <main id="icerik">
+    <section class="hero" data-hero>
+      <div class="hero-grid" aria-hidden="true"></div>
+      <div class="market-orbit" aria-hidden="true"><div class="orbit-line"></div></div>
+      <svg class="hero-chart" viewBox="0 0 900 480" fill="none" aria-hidden="true">
+        <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="oklch(0.765 0.14 165)" stop-opacity=".3"/><stop offset="1" stop-color="oklch(0.765 0.14 165)" stop-opacity="0"/></linearGradient></defs>
+        <path d="M20 399C78 385 89 344 150 352C206 359 239 309 286 322C350 339 373 237 427 258C481 279 503 218 550 226C611 237 626 137 689 163C754 190 774 81 880 94V460H20Z" fill="url(#fill)"/>
+        <path d="M20 399C78 385 89 344 150 352C206 359 239 309 286 322C350 339 373 237 427 258C481 279 503 218 550 226C611 237 626 137 689 163C754 190 774 81 880 94" stroke="oklch(0.84 0.105 165)" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+      <div class="hero-content shell">
+        <div class="hero-copy">
+          <p class="hero-brand" data-enter style="--delay:80ms">Alpheon</p>
+          <h1 data-enter style="--delay:170ms">İşlem açmadan önce, fikrini kanıtla.</h1>
+          <p class="hero-lead" data-enter style="--delay:260ms">Coin seçimini, sinyal kapılarını, maliyetleri ve riski tek bakışta gör. Önce geçmişte test et, sonra gerçek zamanda paper izle.</p>
+          <div class="hero-actions" data-enter style="--delay:350ms"><a class="button" href="/kayit">Araştırma alanını aç <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="button button--ghost" href="/uygulama">Ürün önizlemesi</a></div>
+          <div class="hero-proof" data-enter style="--delay:440ms"><span class="status-dot"></span><span>Gerçek emir kapalı · 1× paper model · Açık kabul kapıları</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--paper" id="guven">
+      <div class="shell">
+        <div class="section-head reveal"><div><p class="eyebrow">Karardan önce kanıt</p><h2 class="section-title">Botun ne yaptığını değil, neden yaptığını görün.</h2></div><p class="section-copy">Alpheon her coin için trend, piyasa rejimi, hacim, beta, volatilite, beklenen maliyet ve risk reddini kaydeder. “Sinyal yok” tek satırlık bir bahane olmaktan çıkar.</p></div>
+        <div class="proof-rail">
+          <article class="proof-row reveal"><span class="proof-row__index">01 / 04</span><h3>Nokta-zaman coin evreni</h3><p>Her gün yalnızca o tarihte bilinen 30 günlük hacim ve listeleme geçmişi kullanılır; bugünün kazananları geçmişe taşınmaz.</p></article>
+          <article class="proof-row reveal"><span class="proof-row__index">02 / 04</span><h3>1H tetik, kapanmış 4H rejim</h3><p>Giriş zamanı 1 saatlik mumda aranır; piyasa yönü ve risk ölçeği kapanmış son 4 saatlik yapıdan gelir.</p></article>
+          <article class="proof-row reveal"><span class="proof-row__index">03 / 04</span><h3>Maliyet sonrası muhasebe</h3><p>Ücret, spread, slippage ve funding aynı işlem defterinde uzlaşır; brüt getiri başarı sayılmaz.</p></article>
+          <article class="proof-row reveal"><span class="proof-row__index">04 / 04</span><h3>Terfi değil, kabul kapısı</h3><p>Backtest, walk-forward, maliyet stresi ve gerçek zamanlı paper kapıları geçmeden strateji varsayılan olmaz.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--ink" id="nasil-calisir">
+      <div class="shell">
+        <div class="section-head reveal"><div><p class="eyebrow">Sinyalin anatomisi</p><h2 class="section-title">Piyasa gürültüsünden tek bir karara.</h2></div><p class="section-copy">Her karar aynı izlenebilir hattan geçer. Sistem daha sık işlem yapmak için kapıları rastgele gevşetmez; doğru zaman ufkunu doğru soruya bağlar.</p></div>
+        <div class="story-grid">
+          <div class="story-stage reveal" aria-label="Sinyal akışı görselleştirmesi">
+            <div class="signal-path"><svg viewBox="0 0 680 520" fill="none" aria-hidden="true"><path d="M83 91C211 49 235 207 366 191C502 174 478 337 604 332C646 330 631 420 548 445C410 486 365 379 245 411C121 444 87 338 149 273C198 221 95 200 83 91Z" stroke="oklch(0.765 0.14 165)" stroke-width="2" stroke-dasharray="8 11"/><circle cx="83" cy="91" r="7" fill="oklch(0.84 0.105 165)"/><circle cx="604" cy="332" r="7" fill="oklch(0.84 0.105 165)"/><circle cx="245" cy="411" r="7" fill="oklch(0.84 0.105 165)"/></svg></div>
+            <div class="signal-node signal-node--one"><strong>Evren</strong><span>30 günlük hacim · ilk 20</span></div>
+            <div class="signal-node signal-node--two"><strong>4H rejim</strong><span>BTC + coin trend yapısı</span></div>
+            <div class="signal-node signal-node--three"><strong>1H tetik</strong><span>breakout / geri-alım</span></div>
+          </div>
+          <div class="step-list">
+            <article class="step reveal"><div class="step__meta"><span>EVREN</span><span>00:00 UTC</span></div><h3>Likit olanı seç</h3><p>Yeni, eksik veya hacmi düşen sözleşmeleri otomatik dışla.</p></article>
+            <article class="step reveal"><div class="step__meta"><span>REJİM</span><span>4 SAAT</span></div><h3>Yönü üst zaman belirlesin</h3><p>Henüz kapanmamış 4H mum hiçbir 1H kararı etkileyemez.</p></article>
+            <article class="step reveal"><div class="step__meta"><span>TETİK</span><span>1 SAAT</span></div><h3>Hareketi kovalamadan gir</h3><p>Breakout veya trend içi geri-alım oluştuğunda, maliyet sonrası ödül yeterliyse sırala.</p></article>
+            <article class="step reveal"><div class="step__meta"><span>RİSK</span><span>%1</span></div><h3>Sermaye sınırını koru</h3><p>İşlem başına %1, toplam açık risk %2; gerçek emir ise kapalı.</p></article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="risk-band" aria-label="Risk ilkeleri"><div class="risk-band__track"><span class="risk-band__item">Kâr garantisi yok</span><span class="risk-band__item">Ücret sonrası sonuç</span><span class="risk-band__item">Look-ahead yok</span><span class="risk-band__item">Gerçek emir kapalı</span><span class="risk-band__item">Kâr garantisi yok</span><span class="risk-band__item">Ücret sonrası sonuç</span><span class="risk-band__item">Look-ahead yok</span><span class="risk-band__item">Gerçek emir kapalı</span></div></div>
+
+    <section class="section section--paper" id="paketler">
+      <div class="shell">
+        <div class="section-head reveal"><div><p class="eyebrow">Net abonelik</p><h2 class="section-title">Araştırdığın kadar büyü.</h2></div><p class="section-copy">Önce paper ortamında başla. Daha uzun veri, daha çok strateji karşılaştırması ve ekip görünürlüğü gerektiğinde planını değiştir.</p></div>
+        <div class="pricing-preview">
+          <article class="price-plan reveal"><h3>Başlangıç</h3><div class="price-plan__price tabular">₺0</div><ul><li>1 paper strateji</li><li>30 günlük görünüm</li><li>Temel sinyal hunisi</li></ul><a class="button button--ghost" href="/kayit">Başla</a></article>
+          <article class="price-plan price-plan--featured reveal"><h3>Analiz</h3><div class="price-plan__price tabular">₺690</div><ul><li>3 yıllık backtest</li><li>Strateji karşılaştırma</li><li>Telegram bildirimleri</li></ul><a class="button" href="/kayit">14 gün dene</a></article>
+          <article class="price-plan reveal"><h3>Profesyonel</h3><div class="price-plan__price tabular">₺1.490</div><ul><li>Walk-forward ve stres suite</li><li>Çoklu çalışma alanı</li><li>Öncelikli destek</li></ul><a class="button button--ghost" href="/fiyatlandirma">Tümünü karşılaştır</a></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="final-cta"><div class="final-cta__inner shell reveal"><p class="eyebrow">İlk karar</p><h2>Önce fikrini sınamaya başla.</h2><div class="hero-actions"><a class="button" href="/kayit">Ücretsiz hesap oluştur <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><a class="button button--ghost" href="/uygulama">Kontrol merkezini gör</a></div></div></section>
+  </main>
+  <footer class="footer"><div class="footer__grid shell"><div><a class="brand" href="/"><span class="brand-mark"></span>Alpheon</a><p>Kuralları görünür paper trading araştırma alanı.</p></div><nav class="footer-links" aria-label="Alt menü"><a href="/fiyatlandirma">Fiyatlandırma</a><a href="/giris">Giriş</a><a href="#guven">Risk bildirimi</a></nav></div></footer>
+  <script src="/assets/site.js" defer></script>
+</body>
+</html>

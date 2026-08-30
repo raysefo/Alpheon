@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+trade_state.db*
+*.lock
+dry_run_bot.log
+reports/
+bin/
+obj/
+.vs/
+*.user
+workspaces/
+src/Alpheon.Web/App_Data/

@@ -1,0 +1,100 @@
+(() => {
+  "use strict";
+
+  const menu = document.querySelector("[data-mobile-menu]");
+  const openButton = document.querySelector("[data-menu-button]");
+  const closeButton = document.querySelector("[data-menu-close]");
+  const setMenu = (open) => {
+    if (!menu || !openButton) return;
+    menu.dataset.open = String(open);
+    menu.setAttribute("aria-hidden", String(!open));
+    openButton.setAttribute("aria-expanded", String(open));
+    if (open) closeButton?.focus();
+  };
+  openButton?.addEventListener("click", () => setMenu(true));
+  closeButton?.addEventListener("click", () => setMenu(false));
+  menu?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setMenu(false)));
+  document.addEventListener("keydown", (event) => event.key === "Escape" && setMenu(false));
+
+  const hero = document.querySelector("[data-hero]");
+  hero?.addEventListener("pointermove", (event) => {
+    const bounds = hero.getBoundingClientRect();
+    hero.style.setProperty("--mx", `${((event.clientX - bounds.left) / bounds.width) * 100}%`);
+    hero.style.setProperty("--my", `${((event.clientY - bounds.top) / bounds.height) * 100}%`);
+  }, { passive: true });
+
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const revealItems = document.querySelectorAll(".reveal");
+  if (reduced || !("IntersectionObserver" in window)) {
+    revealItems.forEach((item) => item.classList.add("is-visible"));
+  } else {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        entry.target.animate(
+          [
+            { opacity: 0, transform: "translateY(18px)", filter: "blur(4px)" },
+            { opacity: 1, transform: "translateY(0)", filter: "blur(0)" },
+          ],
+          { duration: 520, easing: "cubic-bezier(.2,0,0,1)", fill: "both" },
+        );
+        observer.unobserve(entry.target);
+      });
+    }, { threshold: 0.14 });
+    revealItems.forEach((item) => observer.observe(item));
+  }
+
+  const authRoot = document.querySelector("[data-auth]");
+  if (authRoot) {
+    const registerMode = window.location.pathname === "/kayit";
+    authRoot.querySelector("[data-auth-title]").textContent = registerMode ? "Hesabını oluştur." : "Tekrar hoş geldin.";
+    authRoot.querySelector("[data-auth-copy]").textContent = registerMode
+      ? "Paper çalışma alanını birkaç dakika içinde hazırla."
+      : "Stratejilerine ve çalışma alanına devam et.";
+    authRoot.querySelector("[data-name-field]")?.toggleAttribute("hidden", !registerMode);
+    authRoot.querySelector("[data-auth-submit]").textContent = registerMode ? "Ücretsiz hesap oluştur" : "Giriş yap";
+    const switchText = authRoot.querySelector("[data-auth-switch]");
+    if (switchText) switchText.innerHTML = registerMode
+      ? 'Zaten hesabın var mı? <a href="/giris">Giriş yap</a>'
+      : 'Henüz hesabın yok mu? <a href="/kayit">Ücretsiz hesap oluştur</a>';
+
+    const form = authRoot.querySelector("form");
+    form?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      let valid = true;
+      form.querySelectorAll("[required]").forEach((input) => {
+        if (input.closest("[hidden]")) return;
+        const error = form.querySelector(`[data-error-for="${input.id}"]`);
+        let message = "";
+        if (!input.value.trim()) message = "Bu alan zorunludur.";
+        else if (input.type === "email" && !/^\S+@\S+\.\S+$/.test(input.value)) message = "Geçerli bir e-posta adresi girin.";
+        else if (input.type === "password" && input.value.length < 8) message = "Şifre en az 8 karakter olmalıdır.";
+        input.setAttribute("aria-invalid", String(Boolean(message)));
+        if (error) error.textContent = message;
+        valid = valid && !message;
+      });
+      if (!valid) {
+        form.querySelector('[aria-invalid="true"]')?.focus();
+        return;
+      }
+      const status = authRoot.querySelector("[data-form-status]");
+      status.dataset.visible = "true";
+      status.textContent = "Arayüz doğrulaması başarılı. Kimlik servisi bu yerel önizlemede henüz bağlı değil.";
+      status.focus();
+    });
+  }
+
+  const billing = document.querySelector("[data-billing-toggle]");
+  billing?.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    billing.querySelectorAll("button").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+    const yearly = button.dataset.billing === "yearly";
+    document.querySelectorAll("[data-monthly-price]").forEach((amount) => {
+      amount.textContent = yearly ? amount.dataset.yearlyPrice : amount.dataset.monthlyPrice;
+    });
+    document.querySelectorAll("[data-period]").forEach((period) => {
+      period.textContent = yearly ? "aylık · yıllık faturalandırılır" : "aylık";
+    });
+  });
+})();

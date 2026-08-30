@@ -1,0 +1,35 @@
+@inherits LayoutComponentBase
+
+<a class="skip-link" href="#app-main">İçeriğe geç</a>
+<div class="app-shell">
+    <aside class="app-sidebar">
+        <a class="brand" href="/"><span class="brand-mark"></span>Alpheon</a>
+        <div class="side-label">Çalışma alanı</div>
+        <nav class="side-nav" aria-label="Uygulama menüsü">
+            <NavLink href="/uygulama/baslangic"><span class="nav-glyph">✦</span>Hızlı başlangıç</NavLink>
+            <NavLink href="/uygulama" Match="NavLinkMatch.All"><span class="nav-glyph">◫</span>Kontrol merkezi</NavLink>
+            <NavLink href="/uygulama/strateji"><span class="nav-glyph">⌁</span>Strateji laboratuvarı</NavLink>
+            <NavLink href="/uygulama/sinyaller"><span class="nav-glyph">◎</span>Sinyal hunisi</NavLink>
+            <NavLink href="/uygulama/coin-evreni"><span class="nav-glyph">◌</span>Coin evreni</NavLink>
+            <NavLink href="/uygulama/islemler"><span class="nav-glyph">⇄</span>İşlemler</NavLink>
+            <NavLink href="/uygulama/raporlar"><span class="nav-glyph">▤</span>Raporlar</NavLink>
+            <NavLink href="/uygulama/bildirimler"><span class="nav-glyph">◍</span>Bildirimler</NavLink>
+        </nav>
+        <div class="side-label">Hesap</div>
+        <nav class="side-nav" aria-label="Hesap menüsü">
+            <NavLink href="/uygulama/abonelik"><span class="nav-glyph">◇</span>Abonelik</NavLink>
+            <NavLink href="/uygulama/ekip"><span class="nav-glyph">♙</span>Ekip</NavLink>
+            <NavLink href="/uygulama/ayarlar"><span class="nav-glyph">⚙</span>Ayarlar</NavLink>
+        </nav>
+        <div class="side-account"><strong>Paper çalışma alanı</strong><span>Gerçek emirler kapalı</span></div>
+    </aside>
+    <header class="app-topbar"><div class="app-topbar__title"><strong>Alpheon araştırma alanı</strong><span>@DateTime.Now.ToString("dd.MM.yyyy")</span></div><div class="health-island"><span class="status-dot"></span><span>Paper sınırı açık</span></div></header>
+    <main class="app-main" id="app-main">@Body</main>
+    <nav class="app-bottom-nav" aria-label="Mobil uygulama menüsü">
+        <NavLink href="/uygulama" Match="NavLinkMatch.All"><span>◫</span><small>Merkez</small></NavLink>
+        <NavLink href="/uygulama/strateji"><span>⌁</span><small>Strateji</small></NavLink>
+        <NavLink href="/uygulama/islemler"><span>⇄</span><small>İşlemler</small></NavLink>
+        <NavLink href="/uygulama/raporlar"><span>▤</span><small>Raporlar</small></NavLink>
+        <NavLink href="/uygulama/abonelik"><span>◇</span><small>Plan</small></NavLink>
+    </nav>
+</div>

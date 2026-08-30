@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <title>Alpheon — Hesap</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#hesap-formu">Forma geç</a>
+  <main class="auth-page" data-auth>
+    <aside class="auth-visual" aria-label="Alpheon yaklaşımı">
+      <div class="auth-visual__copy">
+        <a class="brand" href="/"><span class="brand-mark"></span>Alpheon</a>
+        <blockquote class="auth-quote">“Önce kuralı gör. Sonra sonucu ölç.”</blockquote>
+        <div class="auth-proof"><span class="status-dot"></span><span>Gerçek emir kapalı · Paper güvenlik sınırı açık</span></div>
+      </div>
+    </aside>
+    <section class="auth-main" id="hesap-formu">
+      <div class="auth-panel">
+        <p class="eyebrow">Çalışma alanı</p>
+        <h1 data-auth-title>Tekrar hoş geldin.</h1>
+        <p data-auth-copy>Stratejilerine ve çalışma alanına devam et.</p>
+        <form class="form-stack" novalidate>
+          <div class="field" data-name-field hidden>
+            <label for="adSoyad">Ad soyad</label>
+            <input id="adSoyad" name="adSoyad" autocomplete="name" placeholder="Örn. Deniz Aydın" required>
+            <span class="field__error" data-error-for="adSoyad" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <label for="eposta">E-posta adresi</label>
+            <input id="eposta" name="eposta" type="email" inputmode="email" autocomplete="email" placeholder="ad@ornek.com" required>
+            <span class="field__error" data-error-for="eposta" aria-live="polite"></span>
+          </div>
+          <div class="field">
+            <label for="sifre">Şifre</label>
+            <input id="sifre" name="sifre" type="password" autocomplete="current-password" placeholder="En az 8 karakter" minlength="8" required>
+            <span class="field__error" data-error-for="sifre" aria-live="polite"></span>
+          </div>
+          <div class="form-meta"><label class="check"><input type="checkbox" name="hatirla"> Beni hatırla</label><a href="#" title="Kimlik servisi bağlandığında etkinleşecek">Şifremi unuttum</a></div>
+          <button class="button auth-submit" type="submit" data-auth-submit>Giriş yap</button>
+        </form>
+        <div class="form-status" data-form-status data-visible="false" tabindex="-1" role="status"></div>
+        <p class="auth-switch" data-auth-switch>Henüz hesabın yok mu? <a href="/kayit">Ücretsiz hesap oluştur</a></p>
+      </div>
+    </section>
+  </main>
+  <script src="/assets/site.js" defer></script>
+</body>
+</html>

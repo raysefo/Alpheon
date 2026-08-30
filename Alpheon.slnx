@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Alpheon.Application/Alpheon.Application.csproj" />
+    <Project Path="src/Alpheon.Contracts/Alpheon.Contracts.csproj" />
+    <Project Path="src/Alpheon.Domain/Alpheon.Domain.csproj" />
+    <Project Path="src/Alpheon.Infrastructure/Alpheon.Infrastructure.csproj" />
+    <Project Path="src/Alpheon.Web/Alpheon.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests-dotnet/">
+    <Project Path="tests-dotnet/Alpheon.Tests/Alpheon.Tests.csproj" />
+  </Folder>
+</Solution>

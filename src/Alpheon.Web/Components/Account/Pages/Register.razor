@@ -1,0 +1,90 @@
+@page "/Account/Register"
+@page "/kayit"
+@using System.ComponentModel.DataAnnotations
+@using System.Text
+@using System.Text.Encodings.Web
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.AspNetCore.WebUtilities
+@using Alpheon.Web.Components.Account
+@using Alpheon.Application
+@inject UserManager<ApplicationUser> UserManager
+@inject IUserStore<ApplicationUser> UserStore
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IEmailSender<ApplicationUser> EmailSender
+@inject IWorkspaceService WorkspaceService
+@inject ILogger<Register> Logger
+@inject NavigationManager NavigationManager
+@inject IdentityRedirectManager RedirectManager
+
+<PageTitle>Alpheon — Hesap oluştur</PageTitle>
+<p class="eyebrow">14 gün ücretsiz</p><h1>İlk paper alanını oluştur.</h1><p>Kart gerekmez. Gerçek emirler her planda varsayılan olarak kapalıdır.</p>
+<StatusMessage Message="@Message" />
+<EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register">
+    <DataAnnotationsValidator /><ValidationSummary class="text-danger" role="alert" />
+    <div class="field"><label for="Input.FullName">Ad soyad</label><InputText @bind-Value="Input.FullName" id="Input.FullName" autocomplete="name" placeholder="Deniz Aydın" /><ValidationMessage For="() => Input.FullName" /></div>
+    <div class="field"><label for="Input.Email">E-posta adresi</label><InputText @bind-Value="Input.Email" id="Input.Email" autocomplete="username" placeholder="ad@ornek.com" /><ValidationMessage For="() => Input.Email" /></div>
+    <div class="field"><label for="Input.Password">Şifre</label><InputText type="password" @bind-Value="Input.Password" id="Input.Password" autocomplete="new-password" placeholder="En az 8 karakter" /><ValidationMessage For="() => Input.Password" /></div>
+    <div class="field"><label for="Input.ConfirmPassword">Şifre tekrarı</label><InputText type="password" @bind-Value="Input.ConfirmPassword" id="Input.ConfirmPassword" autocomplete="new-password" placeholder="Şifrenizi tekrar yazın" /><ValidationMessage For="() => Input.ConfirmPassword" /></div>
+    <button type="submit" class="button">Ücretsiz hesap oluştur</button>
+</EditForm>
+<p class="auth-switch">Zaten hesabın var mı? <a href="/giris">Giriş yap</a></p>
+
+@code {
+    private IEnumerable<IdentityError>? identityErrors;
+    private string? registrationError;
+    [SupplyParameterFromForm] private InputModel Input { get; set; } = default!;
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+    private string? Message => registrationError ?? (identityErrors is null ? null : $"Hata: {string.Join(", ", identityErrors.Select(x => x.Description).Distinct())}");
+    protected override void OnInitialized() => Input ??= new();
+
+    private async Task RegisterUser(EditContext _)
+    {
+        identityErrors = null;
+        registrationError = null;
+
+        var names = Input.FullName.Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        var user = new ApplicationUser { FirstName = names.ElementAtOrDefault(0) ?? "", LastName = names.ElementAtOrDefault(1) ?? "" };
+        var userId = string.Empty;
+
+        try
+        {
+            await UserStore.SetUserNameAsync(user, Input.Email, CancellationToken.None);
+            var emailStore = (IUserEmailStore<ApplicationUser>)UserStore;
+            await emailStore.SetEmailAsync(user, Input.Email, CancellationToken.None);
+            var result = await UserManager.CreateAsync(user, Input.Password);
+            if (!result.Succeeded) { identityErrors = result.Errors; return; }
+            Logger.LogInformation("Yeni kullanıcı hesabı oluşturuldu.");
+            userId = await UserManager.GetUserIdAsync(user);
+            await WorkspaceService.ProvisionForUserAsync(userId, Input.Email, Input.FullName);
+            var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(await UserManager.GenerateEmailConfirmationTokenAsync(user)));
+            var callbackUrl = NavigationManager.GetUriWithQueryParameters(NavigationManager.ToAbsoluteUri("Account/ConfirmEmail").AbsoluteUri,
+                new Dictionary<string, object?> { ["userId"] = userId, ["code"] = code, ["returnUrl"] = ReturnUrl ?? "/uygulama/baslangic" });
+            await EmailSender.SendConfirmationLinkAsync(user, Input.Email, HtmlEncoder.Default.Encode(callbackUrl));
+        }
+        catch (Exception exception) when (DatabaseConnectionError.IsConnectionFailure(exception))
+        {
+            Logger.LogError(exception, "Kayıt sırasında SQL Server bağlantısı kurulamadı.");
+            registrationError = DatabaseConnectionError.RegistrationMessage;
+            return;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Kayıt sırasında beklenmeyen bir hata oluştu.");
+            registrationError = DatabaseConnectionError.UnexpectedRegistrationMessage;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(userId)) return;
+        if (UserManager.Options.SignIn.RequireConfirmedAccount) RedirectManager.RedirectTo("Account/RegisterConfirmation", new() { ["email"] = Input.Email, ["returnUrl"] = ReturnUrl });
+        await SignInManager.SignInAsync(user, false);
+        RedirectManager.RedirectTo(ReturnUrl ?? "/uygulama/baslangic");
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Ad soyad zorunludur."), StringLength(120, MinimumLength = 2, ErrorMessage = "Ad soyad 2–120 karakter olmalıdır.")] public string FullName { get; set; } = "";
+        [Required(ErrorMessage = "E-posta adresi zorunludur."), EmailAddress(ErrorMessage = "Geçerli bir e-posta adresi yazın.")] public string Email { get; set; } = "";
+        [Required(ErrorMessage = "Şifre zorunludur."), StringLength(100, MinimumLength = 8, ErrorMessage = "Şifre en az {2}, en fazla {1} karakter olmalıdır."), DataType(DataType.Password)] public string Password { get; set; } = "";
+        [DataType(DataType.Password), Compare("Password", ErrorMessage = "Şifre ve şifre tekrarı eşleşmiyor.")] public string ConfirmPassword { get; set; } = "";
+    }
+}

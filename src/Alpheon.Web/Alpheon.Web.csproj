@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>aspnet-Alpheon_Web-094bd509-9043-4339-bea1-f74de5a75533</UserSecretsId>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.11" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.11" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Alpheon.Application\Alpheon.Application.csproj" />
+    <ProjectReference Include="..\Alpheon.Contracts\Alpheon.Contracts.csproj" />
+    <ProjectReference Include="..\Alpheon.Domain\Alpheon.Domain.csproj" />
+    <ProjectReference Include="..\Alpheon.Infrastructure\Alpheon.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <Target Name="MaterializeSharedWebAssets" BeforeTargets="PrepareForBuild">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\..\web\styles.css"
+          DestinationFiles="$(MSBuildProjectDirectory)\wwwroot\styles.css"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\..\web\favicon.svg"
+          DestinationFiles="$(MSBuildProjectDirectory)\wwwroot\favicon.svg"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\..\..\web\site.js"
+          DestinationFiles="$(MSBuildProjectDirectory)\wwwroot\site.js"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
