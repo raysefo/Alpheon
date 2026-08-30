@@ -13,6 +13,16 @@ public sealed class PythonEngineOptions
     public string BaseUrl { get; set; } = "http://127.0.0.1:8765";
     public string ApiKey { get; set; } = string.Empty;
     public int TimeoutSeconds { get; set; } = 8;
+    public bool AutoStart { get; set; }
+    public bool SuperviseWorker { get; set; }
+    public string PythonExecutable { get; set; } = "python";
+    public string ScriptPath { get; set; } = "../../dashboard.py";
+    public string DatabasePath { get; set; } = "../../paper_v2.db";
+    public string LogPath { get; set; } = "../../paper_bot.log";
+    public int StartupTimeoutSeconds { get; set; } = 20;
+    public int ShutdownTimeoutSeconds { get; set; } = 8;
+    public int RestartDelaySeconds { get; set; } = 15;
+    public string ApiKeyFilePath { get; set; } = "App_Data/PythonEngine/api-key";
 }
 
 public sealed class PythonEngineClient(

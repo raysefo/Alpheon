@@ -3,6 +3,6 @@
 @rendermode InteractiveServer
 @attribute [Authorize]
 <PageTitle>Alpheon — Bildirimler</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Bildirimler</p><h1>Sadece karar gerektiren olaylar.</h1><p>Tekrarlanan gürültü engellenir; durma, veri gecikmesi ve pozisyon yaşam döngüsü bildirilir.</p></div></div>
+<div class="workspace-head"><div><p class="eyebrow">Bildirimler</p><h1>Karar gerektiren olayları burada takip et.</h1><p>Tekrarlanan gürültü engellenir; durma, veri gecikmesi ve pozisyon yaşam döngüsü bildirilir.</p></div></div>
 <article class="surface"><div class="settings-list">@foreach(var item in items){<div class="settings-row"><div><h3>@item.title</h3><p>@item.copy</p></div><button class="toggle" type="button" aria-label="@item.title" aria-pressed="@item.enabled" @onclick="()=>Toggle(item.title)"></button></div>}</div></article>
 @code { private List<(string title,string copy,bool enabled)> items=[("Bot durdu veya heartbeat gecikti","Kritik · anında Telegram ve panel",true),("Pozisyon açıldı veya kapandı","Coin, yön, fiyat ve neden",true),("Risk durdurması","Günlük kayıp, drawdown veya ardışık kayıp",true),("Günlük özet","Her gün 21:00 · Europe/Istanbul",false)];private void Toggle(string title){var i=items.FindIndex(x=>x.title==title);var x=items[i];items[i]=(x.title,x.copy,!x.enabled);} }

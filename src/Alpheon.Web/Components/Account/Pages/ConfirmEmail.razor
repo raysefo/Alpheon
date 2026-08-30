@@ -7,14 +7,33 @@
 
 @inject UserManager<ApplicationUser> UserManager
 @inject IdentityRedirectManager RedirectManager
+@inject NavigationManager NavigationManager
 
-<PageTitle>Confirm email</PageTitle>
+<PageTitle>Alpheon — E-posta doğrulama</PageTitle>
 
-<h1>Confirm email</h1>
+<p class="eyebrow">Hesap güvenliği</p>
+<h1>@(emailConfirmed ? "E-posta adresiniz doğrulandı." : "E-posta adresinizi doğrulayın.")</h1>
 <StatusMessage Message="@statusMessage" />
+
+@if (emailConfirmed)
+{
+    <div class="auth-completion">
+        <p>Hesabınız hazır. Giriş yaptıktan sonra paper çalışma alanınızda işlemlere başlayabilirsiniz.</p>
+        <a class="button" href="@LoginUrl">Giriş yap ve devam et</a>
+    </div>
+}
+else if (confirmationFailed)
+{
+    <div class="auth-links">
+        <a href="Account/ResendEmailConfirmation">Yeni doğrulama e-postası iste</a>
+        <a href="/giris">Giriş sayfasına dön</a>
+    </div>
+}
 
 @code {
     private string? statusMessage;
+    private bool emailConfirmed;
+    private bool confirmationFailed;
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -25,11 +44,26 @@
     [SupplyParameterFromQuery]
     private string? Code { get; set; }
 
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    private string LoginUrl => NavigationManager.GetUriWithQueryParameters(
+        NavigationManager.ToAbsoluteUri("/giris").AbsoluteUri,
+        new Dictionary<string, object?> { ["returnUrl"] = SafeReturnUrl });
+
+    private string SafeReturnUrl => !string.IsNullOrWhiteSpace(ReturnUrl) &&
+        Uri.IsWellFormedUriString(ReturnUrl, UriKind.Relative) &&
+        ReturnUrl.StartsWith('/') &&
+        !ReturnUrl.StartsWith("//", StringComparison.Ordinal)
+            ? ReturnUrl
+            : "/uygulama/baslangic";
+
     protected override async Task OnInitializedAsync()
     {
         if (UserId is null || Code is null)
         {
-            RedirectManager.RedirectTo("");
+            RedirectManager.RedirectToWithStatus(
+                "/giris", "Hata: E-posta doğrulama bağlantısı geçersiz veya eksik.", HttpContext);
             return;
         }
 
@@ -37,13 +71,18 @@
         if (user is null)
         {
             HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
-            statusMessage = $"Error loading user with ID {UserId}";
+            confirmationFailed = true;
+            statusMessage = "Hata: Bu doğrulama bağlantısına ait kullanıcı bulunamadı.";
         }
         else
         {
             var code = Encoding.UTF8.GetString(WebEncoders.Base64UrlDecode(Code));
             var result = await UserManager.ConfirmEmailAsync(user, code);
-            statusMessage = result.Succeeded ? "Thank you for confirming your email." : "Error confirming your email.";
+            emailConfirmed = result.Succeeded;
+            confirmationFailed = !result.Succeeded;
+            statusMessage = result.Succeeded
+                ? "E-posta adresiniz başarıyla doğrulandı."
+                : "Hata: E-posta adresi doğrulanamadı. Bağlantının süresi dolmuş veya bağlantı daha önce kullanılmış olabilir.";
         }
     }
 }

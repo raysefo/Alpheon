@@ -5,7 +5,7 @@
 @inject IEngineClient Engine
 
 <PageTitle>Alpheon — Strateji laboratuvarı</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Strateji laboratuvarı</p><h1>Adayı, kontrolünden ayrı oku.</h1><p>1H+4H profil yalnızca aynı veri kesiminde ve maliyet sonrası sonuçla karşılaştırılır.</p></div><span class="badge @(Accepted?"badge--good":"badge--bad")">@(Accepted?"Sağlamlık suite’ine kabul":"Paper adayı değil")</span></div>
+<div class="workspace-head"><div><p class="eyebrow">Strateji laboratuvarı</p><h1>Strateji adayını kontrol grubuyla karşılaştır.</h1><p>1H + 4H profilini aynı veri kesiminde ve maliyet sonrası sonuçla birlikte değerlendir.</p></div><span class="badge @(Accepted?"badge--good":"badge--bad")">@(Accepted?"Sağlamlık suite’ine kabul":"Paper adayı değil")</span></div>
 @if(comparison is null){<div class="page-loading">Aynı-kesit karşılaştırması okunuyor…</div>}else if(!comparison.Available){<div class="error-banner">@(comparison.Status ?? "Karşılaştırma raporu bulunamadı.")</div>}else{
 <article class="surface"><div class="surface-head"><div><h2>Aynı-kesit karşılaştırması</h2><p>@Generated · @DataRange</p></div></div><div class="strategy-compare">
     <StrategyProfileCard Name="1H + 4H aday V2" Kind="ADAY" Trades='@Metric("candidate_v2_1h_4h","trades")' NetPnl='@Metric("candidate_v2_1h_4h","net_pnl")' ProfitFactor='@Metric("candidate_v2_1h_4h","profit_factor")' Expectancy='@Metric("candidate_v2_1h_4h","expectancy")' WinRate='@Metric("candidate_v2_1h_4h","win_rate")' Drawdown='@Metric("candidate_v2_1h_4h","max_drawdown")' />

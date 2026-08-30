@@ -16,6 +16,41 @@
   menu?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setMenu(false)));
   document.addEventListener("keydown", (event) => event.key === "Escape" && setMenu(false));
 
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest("[data-password-toggle]");
+    if (!button) return;
+    const input = document.getElementById(button.getAttribute("aria-controls"));
+    if (!input) return;
+    const currentValue = input.value;
+    const selectionStart = input.selectionStart;
+    const selectionEnd = input.selectionEnd;
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    input.value = currentValue;
+    if (selectionStart !== null && selectionEnd !== null) {
+      input.setSelectionRange(selectionStart, selectionEnd);
+    }
+    button.dataset.visible = String(visible);
+    const label = visible ? "Şifreyi gizle" : "Şifreyi göster";
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+    input.focus({ preventScroll: true });
+  });
+
+  document.addEventListener("submit", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const form = event.target.closest("[data-account-auth-form]");
+    if (!form) return;
+    const button = form.querySelector("[data-auth-submit-button]");
+    if (!button || button.disabled) return;
+    button.setAttribute("aria-busy", "true");
+    button.classList.add("is-loading");
+    const label = button.querySelector("[data-auth-submit-label]");
+    if (label) label.textContent = "İşleminiz yapılıyor…";
+    window.setTimeout(() => { button.disabled = true; }, 0);
+  });
+
   const hero = document.querySelector("[data-hero]");
   hero?.addEventListener("pointermove", (event) => {
     const bounds = hero.getBoundingClientRect();

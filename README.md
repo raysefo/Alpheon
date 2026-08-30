@@ -158,13 +158,20 @@ python .\bot_tick_dry_run.py `
 ## Blazor SaaS uygulaması
 
 ```powershell
-$env:ALPHEON_INTERNAL_API_KEY = "yerel-uzun-rastgele-bir-anahtar"
-python .\dashboard.py --db .\trade_state.db --port 8765 --supervise
 dotnet ef database update --project .\src\Alpheon.Infrastructure --startup-project .\src\Alpheon.Web
 dotnet run --project .\src\Alpheon.Web
 ```
 
-Kullanıcı arayüzü ASP.NET Core Identity ve SQL Server kullanan `.NET 10 Blazor Web App` içindedir. Python servisi kullanıcı arayüzü sunmaz; yalnızca `127.0.0.1` üzerinde `/internal/v1/*` uçlarını açar ve her istekte `X-Alpheon-Internal-Key` bekler. Blazor aynı anahtarı `ALPHEON_INTERNAL_API_KEY` ortam değişkeninden alabilir. Geliştirme SQL bağlantısı `appsettings.Development.json` içindedir; üretimde `ConnectionStrings__DefaultConnection` ortam değişkeni verilmelidir.
+Geliştirme ortamında `dotnet run`, `dashboard.py` dahili API'sini otomatik başlatır. API mevcut `paper_v2.db` dosyasını kullanır, yalnızca `127.0.0.1:8765` üzerinde dinler ve .NET uygulaması kapanırken onun başlattığı Python süreci de kapatılır. Portta zaten aynı anahtarla çalışan sağlıklı bir Alpheon API varsa ikinci süreç oluşturulmaz. Paper worker ayrı bir çalışma yüküdür ve gerekirse `PythonEngine:SuperviseWorker` ile ayrıca etkinleştirilebilir.
+
+Yerel kullanım için dahili anahtar uygulama belleğinde güvenli biçimde üretilebilir. Sabit bir anahtar kullanmak isterseniz `dotnet run` öncesinde tanımlayın; kaynak koda veya komut satırı argümanlarına yazmayın:
+
+```powershell
+$env:ALPHEON_INTERNAL_API_KEY = "yerel-uzun-rastgele-bir-anahtar"
+dotnet run --project .\src\Alpheon.Web
+```
+
+Kullanıcı arayüzü ASP.NET Core Identity ve SQL Server kullanan `.NET 10 Blazor Web App` içindedir. Python servisi kullanıcı arayüzü sunmaz; yalnızca `/internal/v1/*` uçlarını açar ve her istekte `X-Alpheon-Internal-Key` bekler. Otomatik süreç yönetimi `appsettings.Development.json` içindeki `PythonEngine:AutoStart` ayarıyla kapatılabilir. Üretimde Python sürecini web worker'ın çocuğu olarak çalıştırmak yerine işletim sisteminin süreç yöneticisiyle ayrı servis olarak yönetmek ve `AutoStart=false` kullanmak önerilir. Geliştirme SQL bağlantısı `appsettings.Development.json` içindedir; üretimde `ConnectionStrings__DefaultConnection` ortam değişkeni verilmelidir.
 
 ### SQL Server Windows kimliği ve SSPI
 

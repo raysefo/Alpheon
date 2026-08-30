@@ -2,7 +2,6 @@
 @page "/kayit"
 @using System.ComponentModel.DataAnnotations
 @using System.Text
-@using System.Text.Encodings.Web
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.AspNetCore.WebUtilities
 @using Alpheon.Web.Components.Account
@@ -19,13 +18,35 @@
 <PageTitle>Alpheon — Hesap oluştur</PageTitle>
 <p class="eyebrow">14 gün ücretsiz</p><h1>İlk paper alanını oluştur.</h1><p>Kart gerekmez. Gerçek emirler her planda varsayılan olarak kapalıdır.</p>
 <StatusMessage Message="@Message" />
-<EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register">
+<EditForm Model="Input" method="post" OnValidSubmit="RegisterUser" FormName="register" class="auth-form" data-account-auth-form>
     <DataAnnotationsValidator /><ValidationSummary class="text-danger" role="alert" />
     <div class="field"><label for="Input.FullName">Ad soyad</label><InputText @bind-Value="Input.FullName" id="Input.FullName" autocomplete="name" placeholder="Deniz Aydın" /><ValidationMessage For="() => Input.FullName" /></div>
     <div class="field"><label for="Input.Email">E-posta adresi</label><InputText @bind-Value="Input.Email" id="Input.Email" autocomplete="username" placeholder="ad@ornek.com" /><ValidationMessage For="() => Input.Email" /></div>
-    <div class="field"><label for="Input.Password">Şifre</label><InputText type="password" @bind-Value="Input.Password" id="Input.Password" autocomplete="new-password" placeholder="En az 8 karakter" /><ValidationMessage For="() => Input.Password" /></div>
-    <div class="field"><label for="Input.ConfirmPassword">Şifre tekrarı</label><InputText type="password" @bind-Value="Input.ConfirmPassword" id="Input.ConfirmPassword" autocomplete="new-password" placeholder="Şifrenizi tekrar yazın" /><ValidationMessage For="() => Input.ConfirmPassword" /></div>
-    <button type="submit" class="button">Ücretsiz hesap oluştur</button>
+    <div class="field">
+        <label for="Input.Password">Şifre</label>
+        <div class="password-field">
+            <InputText type="password" @bind-Value="Input.Password" id="Input.Password" autocomplete="new-password" placeholder="En az 8 karakter" />
+            <button type="button" class="password-toggle" data-password-toggle aria-controls="Input.Password" aria-label="Şifreyi göster" title="Şifreyi göster">
+                <svg class="password-toggle__show" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.75" /></svg>
+                <svg class="password-toggle__hide" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 4 16 16M9.5 6.4A9.9 9.9 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.4 3.1M14.2 14.2A3 3 0 0 1 9.8 9.8M6.2 7.2C3.8 9.1 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 2.5-.3" /></svg>
+            </button>
+        </div>
+        <ValidationMessage For="() => Input.Password" />
+    </div>
+    <div class="field">
+        <label for="Input.ConfirmPassword">Şifre tekrarı</label>
+        <div class="password-field">
+            <InputText type="password" @bind-Value="Input.ConfirmPassword" id="Input.ConfirmPassword" autocomplete="new-password" placeholder="Şifrenizi tekrar yazın" />
+            <button type="button" class="password-toggle" data-password-toggle aria-controls="Input.ConfirmPassword" aria-label="Şifre tekrarını göster" title="Şifre tekrarını göster">
+                <svg class="password-toggle__show" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.75" /></svg>
+                <svg class="password-toggle__hide" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 4 16 16M9.5 6.4A9.9 9.9 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.4 3.1M14.2 14.2A3 3 0 0 1 9.8 9.8M6.2 7.2C3.8 9.1 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 2.5-.3" /></svg>
+            </button>
+        </div>
+        <ValidationMessage For="() => Input.ConfirmPassword" />
+    </div>
+    <button type="submit" class="button auth-action" data-auth-submit-button>
+        <span class="auth-action__spinner" aria-hidden="true"></span><span data-auth-submit-label>Ücretsiz hesap oluştur</span>
+    </button>
 </EditForm>
 <p class="auth-switch">Zaten hesabın var mı? <a href="/giris">Giriş yap</a></p>
 
@@ -59,7 +80,7 @@
             var code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(await UserManager.GenerateEmailConfirmationTokenAsync(user)));
             var callbackUrl = NavigationManager.GetUriWithQueryParameters(NavigationManager.ToAbsoluteUri("Account/ConfirmEmail").AbsoluteUri,
                 new Dictionary<string, object?> { ["userId"] = userId, ["code"] = code, ["returnUrl"] = ReturnUrl ?? "/uygulama/baslangic" });
-            await EmailSender.SendConfirmationLinkAsync(user, Input.Email, HtmlEncoder.Default.Encode(callbackUrl));
+            await EmailSender.SendConfirmationLinkAsync(user, Input.Email, callbackUrl);
         }
         catch (Exception exception) when (DatabaseConnectionError.IsConnectionFailure(exception))
         {

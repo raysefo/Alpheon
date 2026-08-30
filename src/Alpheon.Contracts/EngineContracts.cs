@@ -40,8 +40,11 @@ public sealed record PositionDto(
     [property: JsonPropertyName("entry_price")] decimal EntryPrice,
     [property: JsonPropertyName("current_stop")] decimal CurrentStop,
     [property: JsonPropertyName("remaining_qty")] decimal RemainingQuantity,
-    [property: JsonPropertyName("entry_time")] DateTimeOffset? EntryTime,
-    [property: JsonExtensionData] IDictionary<string, JsonElement>? Extra);
+    [property: JsonPropertyName("entry_time")] DateTimeOffset? EntryTime)
+{
+    [JsonExtensionData]
+    public IDictionary<string, JsonElement>? Extra { get; init; }
+}
 
 public sealed record TradeDto(
     [property: JsonPropertyName("timestamp")] DateTimeOffset Timestamp,
@@ -62,11 +65,16 @@ public sealed record PerformanceDto(
 
 public sealed record StrategyComparisonDto(
     [property: JsonPropertyName("available")] bool Available,
-    [property: JsonPropertyName("status")] string? Status,
-    [property: JsonExtensionData] IDictionary<string, JsonElement>? Data);
+    [property: JsonPropertyName("status")] string? Status)
+{
+    [JsonExtensionData]
+    public IDictionary<string, JsonElement>? Data { get; init; }
+}
 
-public sealed record ReadinessDto(
-    [property: JsonPropertyName("ready")] bool Ready,
-    [property: JsonExtensionData] IDictionary<string, JsonElement>? Data);
+public sealed record ReadinessDto([property: JsonPropertyName("ready")] bool Ready)
+{
+    [JsonExtensionData]
+    public IDictionary<string, JsonElement>? Data { get; init; }
+}
 
 public sealed record EngineCommandResultDto(bool Succeeded, string Message, string State);

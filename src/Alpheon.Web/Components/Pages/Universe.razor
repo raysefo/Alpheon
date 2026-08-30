@@ -4,6 +4,6 @@
 @attribute [Authorize]
 @inject IEngineClient Engine
 <PageTitle>Alpheon — Coin evreni</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Nokta-zaman evreni</p><h1>Yalnızca o gün bilinen likidite.</h1><p>Bugünün kazananları geçmişe taşınmaz; yeni ve eksik sözleşmeler otomatik dışlanır.</p></div><span class="badge">@(snapshot?.Symbols.Count ?? 0) coin</span></div>
+<div class="workspace-head"><div><p class="eyebrow">Coin evreni</p><h1>Likiditesi bugün doğrulanan coinler.</h1><p>Bugünün kazananları geçmişe taşınmaz; yeni ve eksik sözleşmeler otomatik dışlanır.</p></div><span class="badge">@(snapshot?.Symbols.Count ?? 0) coin</span></div>
 <article class="surface"><div class="surface-head"><div><h2>Aktif USDT perpetual adayları</h2><p>Snapshot: @Formatters.DateTime(snapshot?.AsOf)</p></div></div><div class="coin-flow">@foreach(var symbol in snapshot?.Symbols ?? []){<span class="coin">@symbol</span>}@if(snapshot?.Symbols.Count is null or 0){<div class="empty-state"><div><strong>Evren snapshotı yok.</strong>Worker yeni sürümle çalıştığında burada oluşacak.</div></div>}</div></article>
 @code { private UniverseSnapshotDto? snapshot; protected override async Task OnInitializedAsync()=>snapshot=await Engine.GetUniverseAsync(); }

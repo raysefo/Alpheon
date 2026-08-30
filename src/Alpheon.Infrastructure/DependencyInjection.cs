@@ -12,7 +12,10 @@ namespace Alpheon.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddAlpheonInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddAlpheonInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        string contentRootPath)
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection tanımlanmalıdır.");
@@ -29,12 +32,10 @@ public static class DependencyInjection
         }), ServiceLifetime.Scoped);
         services.Configure<PythonEngineOptions>(configuration.GetSection(PythonEngineOptions.SectionName));
         services.PostConfigure<PythonEngineOptions>(options =>
-        {
-            if (string.IsNullOrWhiteSpace(options.ApiKey))
-            {
-                options.ApiKey = Environment.GetEnvironmentVariable("ALPHEON_INTERNAL_API_KEY") ?? string.Empty;
-            }
-        });
+            PythonEngineApiKeyStore.Configure(options, contentRootPath));
+        services.AddHttpClient(PythonEngineProcessHostedService.HealthClientName, client =>
+            client.Timeout = TimeSpan.FromSeconds(2));
+        services.AddHostedService<PythonEngineProcessHostedService>();
         services.AddHttpClient<IEngineClient, PythonEngineClient>((provider, client) =>
         {
             var options = provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PythonEngineOptions>>().Value;

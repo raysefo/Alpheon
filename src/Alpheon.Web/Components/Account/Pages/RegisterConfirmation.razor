@@ -10,22 +10,23 @@
 @inject NavigationManager NavigationManager
 @inject IdentityRedirectManager RedirectManager
 
-<PageTitle>Register confirmation</PageTitle>
+<PageTitle>Alpheon — E-posta adresinizi doğrulayın</PageTitle>
 
-<h1>Register confirmation</h1>
+<p class="eyebrow">Son bir adım</p>
+<h1>E-posta adresinizi doğrulayın.</h1>
 
 <StatusMessage Message="@statusMessage" />
 
 @if (emailConfirmationLink is not null)
 {
     <p>
-        This app does not currently have a real email sender registered, see <a href="https://aka.ms/aspaccountconf">these docs</a> for how to configure a real email sender.
-        Normally this would be emailed: <a href="@emailConfirmationLink">Click here to confirm your account</a>
+        Geliştirme ortamında doğrudan devam edebilirsiniz:
+        <a href="@emailConfirmationLink">E-posta adresimi doğrula</a>
     </p>
 }
 else
 {
-    <p role="alert">Please check your email to confirm your account.</p>
+    <p role="alert">Hesabınızı etkinleştirmek için e-postanıza gönderdiğimiz doğrulama bağlantısını açın.</p>
 }
 
 @code {
@@ -53,7 +54,7 @@ else
         if (user is null)
         {
             HttpContext.Response.StatusCode = StatusCodes.Status404NotFound;
-            statusMessage = "Error finding user for unspecified email";
+            statusMessage = "Hata: Bu e-posta adresiyle eşleşen kullanıcı bulunamadı.";
         }
         else if (EmailSender is IdentityNoOpEmailSender)
         {

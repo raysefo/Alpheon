@@ -10,12 +10,24 @@
 <PageTitle>Alpheon — Giriş yap</PageTitle>
 <p class="eyebrow">Çalışma alanı</p><h1>Tekrar hoş geldin.</h1><p>Stratejilerine ve paper çalışma alanına devam et.</p>
 <StatusMessage Message="@errorMessage" />
-<EditForm EditContext="editContext" method="post" OnSubmit="LoginUser" FormName="login">
+<EditForm EditContext="editContext" method="post" OnSubmit="LoginUser" FormName="login" class="auth-form" data-account-auth-form>
     <DataAnnotationsValidator /><ValidationSummary class="text-danger" role="alert" />
     <div class="field"><label for="Input.Email">E-posta adresi</label><InputText @bind-Value="Input.Email" id="Input.Email" autocomplete="username" aria-required="true" placeholder="ad@ornek.com" /><ValidationMessage For="() => Input.Email" /></div>
-    <div class="field"><label for="Input.Password">Şifre</label><InputText type="password" @bind-Value="Input.Password" id="Input.Password" autocomplete="current-password" aria-required="true" placeholder="En az 8 karakter" /><ValidationMessage For="() => Input.Password" /></div>
+    <div class="field">
+        <label for="Input.Password">Şifre</label>
+        <div class="password-field">
+            <InputText type="password" @bind-Value="Input.Password" id="Input.Password" autocomplete="current-password" aria-required="true" placeholder="En az 8 karakter" />
+            <button type="button" class="password-toggle" data-password-toggle aria-controls="Input.Password" aria-label="Şifreyi göster" title="Şifreyi göster">
+                <svg class="password-toggle__show" aria-hidden="true" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.75" /></svg>
+                <svg class="password-toggle__hide" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 4 16 16M9.5 6.4A9.9 9.9 0 0 1 12 6c6 0 9.5 6 9.5 6a16 16 0 0 1-2.4 3.1M14.2 14.2A3 3 0 0 1 9.8 9.8M6.2 7.2C3.8 9.1 2.5 12 2.5 12s3.5 6 9.5 6a9.8 9.8 0 0 0 2.5-.3" /></svg>
+            </button>
+        </div>
+        <ValidationMessage For="() => Input.Password" />
+    </div>
     <label class="check"><InputCheckbox @bind-Value="Input.RememberMe" /> Beni hatırla</label>
-    <button type="submit" class="button">Giriş yap</button>
+    <button type="submit" class="button auth-action" data-auth-submit-button>
+        <span class="auth-action__spinner" aria-hidden="true"></span><span data-auth-submit-label>Giriş yap</span>
+    </button>
 </EditForm>
 <div class="auth-links"><a href="Account/ForgotPassword">Şifremi unuttum</a><a href="/kayit">Ücretsiz hesap oluştur</a></div>
 
@@ -40,7 +52,7 @@
         if (result.Succeeded) { Logger.LogInformation("Kullanıcı giriş yaptı."); RedirectManager.RedirectTo(ReturnUrl ?? "/uygulama"); }
         else if (result.RequiresTwoFactor) RedirectManager.RedirectTo("Account/LoginWith2fa", new() { ["returnUrl"] = ReturnUrl, ["rememberMe"] = Input.RememberMe });
         else if (result.IsLockedOut) RedirectManager.RedirectTo("Account/Lockout");
-        else errorMessage = "E-posta veya şifre hatalı. Hesabınızı doğrulamadıysanız e-postanızı kontrol edin.";
+        else errorMessage = "Hata: E-posta veya şifre hatalı. Hesabınızı doğrulamadıysanız e-postanızı kontrol edin.";
     }
 
     private sealed class InputModel

@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import secrets
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -38,6 +39,14 @@ PAGE_ROUTES = {
     "/uygulama/abonelik": "app.html",
     "/uygulama/ayarlar": "app.html",
 }
+
+
+def safe_console_log(message: str) -> None:
+    """Keep the API alive if its parent process closes redirected stdio pipes."""
+    try:
+        print(message)
+    except (BrokenPipeError, OSError):
+        pass
 
 
 HTML = r"""<!doctype html>
@@ -229,6 +238,17 @@ class EngineSupervisor:
             time.sleep(1)
 
 
+class ExclusiveThreadingHTTPServer(ThreadingHTTPServer):
+    """Prevent a second dashboard process from sharing the port on Windows."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_handler(store: DashboardStore, api_key: str, supervisor: EngineSupervisor | None = None) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         def _authorized(self) -> bool:
@@ -308,7 +328,7 @@ def make_handler(store: DashboardStore, api_key: str, supervisor: EngineSupervis
             self.end_headers()
             self.wfile.write(body)
         def log_message(self, fmt: str, *args: Any) -> None:
-            print(f"[dashboard] {self.address_string()} {fmt % args}")
+            safe_console_log(f"[dashboard] {self.address_string()} {fmt % args}")
 
     return Handler
 
@@ -326,10 +346,10 @@ def main() -> None:
         raise SystemExit("ALPHEON_INTERNAL_API_KEY en az 24 karakter olarak tanımlanmalıdır.")
     root = Path(__file__).resolve().parent
     supervisor = EngineSupervisor(root, Path(args.db), Path(args.log), args.restart_delay) if args.supervise else None
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(DashboardStore(args.db), api_key, supervisor))
+    server = ExclusiveThreadingHTTPServer(("127.0.0.1", args.port), make_handler(DashboardStore(args.db), api_key, supervisor))
     if supervisor is not None:
         supervisor.start()
-    print(f"Alpheon internal API: http://127.0.0.1:{args.port}/internal/v1 | DB={Path(args.db).resolve()}")
+    safe_console_log(f"Alpheon internal API: http://127.0.0.1:{args.port}/internal/v1 | DB={Path(args.db).resolve()}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

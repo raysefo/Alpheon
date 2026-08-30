@@ -25,7 +25,7 @@ builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddAlpheonInfrastructure(builder.Configuration);
+builder.Services.AddAlpheonInfrastructure(builder.Configuration, builder.Environment.ContentRootPath);
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultScheme = IdentityConstants.ApplicationScheme;
@@ -40,7 +40,8 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     options.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
 }).AddErrorDescriber<TurkishIdentityErrorDescriber>()
   .AddEntityFrameworkStores<ApplicationDbContext>().AddSignInManager().AddDefaultTokenProviders();
-builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
+builder.Services.Configure<SmtpOptions>(builder.Configuration.GetSection(SmtpOptions.SectionName));
+builder.Services.AddSingleton<IEmailSender<ApplicationUser>, SmtpIdentityEmailSender>();
 builder.Services.AddDatabaseDeveloperPageExceptionFilter();
 builder.Services.AddHealthChecks();
 builder.Services.AddOutputCache();

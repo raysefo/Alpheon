@@ -22,6 +22,24 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void EngineContractsCaptureExtensionDataOutsideDeserializationConstructors()
+    {
+        const string positionJson = """{"symbol":"BTCUSDT","direction":"LONG","entry_price":65000,"current_stop":64000,"remaining_qty":0.25,"entry_time":"2026-08-30T10:00:00+00:00","unrealized_pnl":125.5}""";
+        const string comparisonJson = """{"available":true,"status":"READY","winner":"baseline"}""";
+        const string readinessJson = """{"ready":true,"engine_version":"v2"}""";
+
+        var position = JsonSerializer.Deserialize<PositionDto>(positionJson);
+        var comparison = JsonSerializer.Deserialize<StrategyComparisonDto>(comparisonJson);
+        var readiness = JsonSerializer.Deserialize<ReadinessDto>(readinessJson);
+
+        Assert.NotNull(position);
+        Assert.Equal("BTCUSDT", position.Symbol);
+        Assert.Equal(125.5m, position.Extra?["unrealized_pnl"].GetDecimal());
+        Assert.Equal("baseline", comparison?.Data?["winner"].GetString());
+        Assert.Equal("v2", readiness?.Data?["engine_version"].GetString());
+    }
+
+    [Fact]
     public void IyzicoWebhookSignatureRejectsTamperedPayload()
     {
         var options = new IyzicoOptions { ApiKey = "api", SecretKey = "secret", MerchantId = "merchant" };
