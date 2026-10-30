@@ -9,26 +9,98 @@
 @inject NavigationManager Navigation
 
 <PageTitle>Alpheon — Abonelik ve kullanım</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Abonelik</p><h1>Planını ve kullanımını yönet.</h1><p>Fiyat sağlayıcıya her zaman sunucudaki katalogdan gönderilir.</p></div><div class="billing-toggle"><button aria-pressed="@(!yearly)" @onclick="()=>yearly=false">Aylık</button><button aria-pressed="@yearly" @onclick="()=>yearly=true">Yıllık</button></div></div>
-@if(overview is null){<div class="page-loading">Abonelik bilgileri okunuyor…</div>}else{
+<div class="workspace-head"><div><h1>Abonelik</h1><p>Mevcut planını ve kullanımını gör. Plan değiştirirken ücret ve başlangıç tarihi ayrıca gösterilir.</p></div><div class="billing-toggle"><button aria-pressed="@AriaPressed(!yearly)" @onclick="()=>yearly=false">Aylık</button><button aria-pressed="@AriaPressed(yearly)" @onclick="()=>yearly=true">Yıllık</button></div></div>
+@if(forbidden){<div class="empty-state"><div><strong>Bu alanı görüntüleme yetkiniz yok.</strong>Abonelik ve ödeme bilgilerini yalnız çalışma alanı sahibi veya yöneticisi yönetebilir.</div></div>}else if(overview is null){<div class="page-loading">Abonelik bilgileri okunuyor…</div>}else{
     @if(message is not null){<div class="@(success?"error-banner success-banner":"error-banner")">@message</div>}
-    <div class="workspace-grid"><article class="surface"><div class="surface-head"><div><h2>@overview.CurrentPlanName planı</h2><p>@StateLabel(overview.State) · @(overview.PeriodEnd is null||overview.PeriodEnd==DateTimeOffset.MaxValue?"Süresiz":Formatters.Date(overview.PeriodEnd))</p></div><span class="badge badge--good">Aktif</span></div><div class="metric-value tabular">@(overview.CurrentAmount==0?"₺0":overview.CurrentAmount.ToString("C0",System.Globalization.CultureInfo.GetCultureInfo("tr-TR")))</div><div class="metric-delta">Gerçek emir yetkisi içermez</div></article>
-    <article class="surface"><div class="surface-head"><div><h2>Paper güvenlik sınırı</h2><p>Abonelikten bağımsız</p></div></div><div class="gate-list"><div class="gate-row"><span>Gerçek emir gateway’i</span><span class="badge badge--bad">Kapalı</span></div><div class="gate-row"><span>1× paper model</span><span class="gate-icon" data-pass="true"></span></div></div></article></div>
-    <div class="plans billing-plans">@foreach(var option in VisibleOptions){var active=overview.CurrentPriceId==option.PriceId;<article class="plan @(option.PlanCode=="ANALYSIS"?"plan--featured":"")"><p class="eyebrow">@(option.PlanCode=="ANALYSIS"?"En çok seçilen":"Derin doğrulama")</p><h2>@option.PlanName</h2><div class="plan__amount tabular">@option.Amount.ToString("C0",System.Globalization.CultureInfo.GetCultureInfo("tr-TR"))</div><div class="plan__period">@(option.Interval==BillingInterval.Yearly?"yıllık toplam":"aylık")</div><ul><li>@option.MaxTeamMembers ekip üyesi</li><li>@option.ReportRetentionDays günlük rapor geçmişi</li><li>@option.TrialDays gün deneme</li></ul><button class="button @(active?"button--ghost":"")" disabled="@(active||starting)" @onclick="()=>SelectAsync(option)">@(active?"Mevcut plan":option.Amount<overview.CurrentAmount?"Dönem sonunda düşür":"Güvenli ödemeye geç")</button></article>}</div>
+    <div class="workspace-grid"><article class="surface"><div class="surface-head"><div><h2>@overview.CurrentPlanName planı</h2><p>@StateLabel(overview.State) · @(overview.PeriodEnd is null||overview.PeriodEnd==DateTimeOffset.MaxValue?"Süresiz":Formatters.Date(overview.PeriodEnd))</p>@if(overview.PendingPlanName is not null){<p><strong>@overview.PendingPlanName</strong> @(overview.RenewalStopped ? "için mevcut dönem bittikten sonra yeni ödeme yapabilirsiniz." : overview.CurrentPriceId is null ? "için güvenli ödeme başlatabilirsiniz." : overview.PendingPlanProviderConfirmed ? "planı dönem sonu için onaylandı; başarılı yenilemeden sonra başlayacak." : "planı için sağlayıcı yanıtı doğrulanıyor.")</p>}</div><span class="badge @(overview.State==SubscriptionState.PastDue?"badge--bad":"badge--good")">@StateLabel(overview.State)</span></div><div class="metric-value tabular">@(overview.CurrentAmount==0?"₺0":overview.CurrentAmount.ToString("C0",System.Globalization.CultureInfo.GetCultureInfo("tr-TR")))</div><div class="metric-delta">Gerçek emir yetkisi içermez</div></article>
+    <article class="surface"><div class="surface-head"><div><h2>Gerçek emir durumu</h2><p>Abonelikten bağımsız</p></div></div><div class="gate-list"><div class="gate-row"><span>Gerçek emir gönderimi</span><span class="badge badge--bad">Kapalı</span></div><div class="gate-row"><span>Sanal para ile deneme</span><span class="gate-icon" data-pass="true"></span></div></div></article></div>
+    @if (overview.RenewalStopped) { <p class="renewal-note">Otomatik yenileme durduruldu. Mevcut döneminizin sonuna kadar erişiminiz devam eder.</p> }
+    else if (overview.CancellationPending) { <p class="renewal-note">Yenilemeyi durdurma işleminin sağlayıcı sonucu doğrulanıyor.</p><button class="button button--ghost" disabled="@starting" @onclick="ConfirmStopAsync">İptal durumunu yeniden kontrol et</button> }
+    else if (overview.CurrentPriceId is not null) { <button class="button button--ghost" disabled="@starting" @onclick="() => RequestStop(null)">Otomatik yenilemeyi durdur</button> }
+    <div class="plans billing-plans">
+        @foreach (var option in VisibleOptions)
+        {
+            var active = overview.CurrentPriceId == option.PriceId;
+            var pending = overview.PendingPlanPriceId == option.PriceId;
+            var confirmed = pending && overview.PendingPlanProviderConfirmed;
+            <article class="plan @(option.PlanCode == "ANALYSIS" ? "plan--featured" : string.Empty)">
+                <p class="eyebrow">@(pending ? "Dönem sonu seçimi" : option.PlanCode == "ANALYSIS" ? "En çok seçilen" : "Derin doğrulama")</p>
+                <h2>@option.PlanName</h2>
+                <div class="plan__amount tabular">@option.Amount.ToString("C0", System.Globalization.CultureInfo.GetCultureInfo("tr-TR"))</div>
+                <div class="plan__period">@(option.Interval == BillingInterval.Yearly ? "yıllık toplam" : "aylık")</div>
+                <ul>
+                    @foreach (var promise in PlanPromisePresentation.Highlights(option, includeTrial: true))
+                    {
+                        <li>@promise</li>
+                    }
+                </ul>
+                <button class="button @(active || pending ? "button--ghost" : string.Empty)" disabled="@(active || confirmed || starting || overview.RenewalStopped || overview.CancellationPending)" @onclick="() => SelectAsync(option)">@OptionLabel(option, active, pending, confirmed)</button>
+            </article>
+        }
+    </div>
     <article class="surface surface--flat"><div class="surface-head"><div><h2>Ödeme geçmişi</h2><p>Kart bilgileri Alpheon sunucusuna ulaşmaz</p></div></div>@if(overview.History.Count==0){<div class="empty-state"><div><strong>Henüz ödeme yok.</strong>Ücretsiz planda tahsilat yapılmaz.</div></div>}else{<div class="table-scroll"><table class="data-table"><thead><tr><th>Tarih</th><th>Plan</th><th>Tutar</th><th>Durum</th></tr></thead><tbody>@foreach(var item in overview.History){<tr><td>@Formatters.DateTime(item.CreatedAt)</td><td>@item.PlanName</td><td>@item.Amount.ToString("C2",System.Globalization.CultureInfo.GetCultureInfo("tr-TR"))</td><td>@item.State</td></tr>}</tbody></table></div>}</article>
 }
-@if(checkoutUrl is not null){<div class="checkout-overlay" @onclick="CloseCheckout"><section class="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title" @onclick:stopPropagation="true"><div class="checkout-header"><div class="checkout-heading"><div><span class="checkout-kicker">iyzico güvencesiyle</span><h2 id="checkout-title">Güvenli ödeme</h2></div></div><button class="checkout-close" aria-label="Ödeme formunu kapat" @onclick="CloseCheckout">×</button></div><iframe class="checkout-frame" src="@checkoutUrl" title="iyzico ödeme formu" allow="payment *" referrerpolicy="origin"></iframe><div class="checkout-footer"><span>Kart bilgileriniz doğrudan iyzico tarafından işlenir.</span></div></section></div>}
+@if(checkoutUrl is not null){<div class="checkout-overlay" @onclick="CloseCheckout"><section class="checkout-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-title" @onclick:stopPropagation="true"><div class="checkout-header"><div class="checkout-heading"><div><span class="checkout-kicker">iyzico güvencesiyle</span><h2 id="checkout-title">Güvenli ödeme</h2></div></div><button class="checkout-close" aria-label="Ödeme formunu kapat" @onclick="CloseCheckout">×</button></div><iframe class="checkout-frame" src="@checkoutUrl" title="iyzico ödeme formu" allow="payment *" referrerpolicy="origin" sandbox="allow-forms allow-scripts allow-popups allow-top-navigation-by-user-activation"></iframe><div class="checkout-footer"><span>Kart bilgileriniz doğrudan iyzico tarafından işlenir.</span></div></section></div>}
+
+@if (confirmStop)
+{
+    <div class="checkout-overlay" @onkeydown="ConfirmKeyDown"><section class="renewal-dialog" role="dialog" aria-modal="true" aria-labelledby="renewal-title">
+        <h2 id="renewal-title">@(nextOption is null ? "Otomatik yenilemeyi durdur" : "Faturalama dönemini değiştir")</h2>
+        <p>Mevcut aboneliğinizin yenilenmesi durdurulacak. @(overview?.PeriodEnd is null ? "Ödenmiş döneminizin" : Formatters.Date(overview.PeriodEnd)) sonuna kadar erişiminiz devam eder.</p>
+        @if (nextOption is not null) { <p><strong>@nextOption.PlanName · @(nextOption.Interval == BillingInterval.Yearly ? "Yıllık" : "Aylık") · @nextOption.Amount.ToString("C0", System.Globalization.CultureInfo.GetCultureInfo("tr-TR"))</strong> seçimi için mevcut dönem bittikten sonra yeni ödeme yapmanız gerekir. Şimdi yeni tahsilat yapılmaz.</p> }
+        <div class="renewal-actions"><button @ref="confirmationCancel" class="button button--ghost" @onclick="CloseConfirmation">Vazgeç</button><button class="button" @onclick="ConfirmStopAsync">Yenilemeyi durdur</button></div>
+    </section></div>
+}
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> AuthenticationStateTask { get; set; }=default!;
-    private WorkspaceSummary? workspace;private BillingOverview? overview;private bool yearly,starting,success;private string? message,checkoutUrl,checkoutToken;private CancellationTokenSource? polling;
+    private WorkspaceSummary? workspace;private BillingOverview? overview;private bool yearly,starting,success,forbidden;private string? currentUserId,message,checkoutUrl,checkoutToken;private CancellationTokenSource? polling;
+    private bool confirmStop, focusConfirmation; private BillingPlanOption? nextOption; private ElementReference confirmationCancel;
     private IEnumerable<BillingPlanOption> VisibleOptions=>overview?.Options.Where(x=>x.Interval==(yearly?BillingInterval.Yearly:BillingInterval.Monthly))??[];
-    protected override async Task OnInitializedAsync(){var auth=await AuthenticationStateTask;var userId=auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;if(userId is null)return;workspace=await Workspaces.GetPrimaryAsync(userId)??await Workspaces.ProvisionForUserAsync(userId,auth.User.Identity?.Name??"uye@alpheon.local");await ReloadAsync();}
-    private async Task ReloadAsync(){if(workspace is not null)overview=await Billing.GetAsync(workspace.Id);}
-    private async Task SelectAsync(BillingPlanOption option){if(workspace is null||overview is null)return;starting=true;message=null;try{var current=overview.Options.FirstOrDefault(x=>x.PriceId==overview.CurrentPriceId);if(option.Amount<overview.CurrentAmount||(current is not null&&current.Interval!=option.Interval)){await Subscriptions.SchedulePlanChangeAsync(workspace.Id,option.PriceId);message="Plan değişikliği mevcut dönemin sonunda uygulanacak.";success=true;await ReloadAsync();return;}var callback=Navigation.ToAbsoluteUri("api/payments/iyzico/callback").ToString();var result=await Subscriptions.StartCheckoutAsync(workspace.Id,option.PriceId,callback);message=result.Message;success=result.Ready;if(result.Ready&&result.CheckoutUrl is not null&&result.Token is not null){checkoutUrl=result.CheckoutUrl;checkoutToken=result.Token;StartPolling();}else if(result.Ready)await ReloadAsync();}finally{starting=false;}}
+    protected override async Task OnInitializedAsync(){var auth=await AuthenticationStateTask;currentUserId=auth.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;if(currentUserId is null)return;workspace=await Workspaces.GetPrimaryAsync(currentUserId)??await Workspaces.ProvisionForUserAsync(currentUserId,auth.User.Identity?.Name??"uye@alpheon.local");if(!WorkspaceRolePermissions.CanManage(workspace.Role)){forbidden=true;return;}await ReloadAsync();}
+    private async Task ReloadAsync(){if(workspace is not null&&currentUserId is not null)overview=await Billing.GetAsync(workspace.Id,currentUserId);}
+    private string OptionLabel(BillingPlanOption option, bool active, bool pending, bool confirmed) => active ? "Mevcut plan"
+        : overview!.RenewalStopped ? "Mevcut dönem bitince seçilebilir" : confirmed ? "Dönem sonu için seçildi"
+        : pending && overview.CurrentPriceId is not null ? "Durumu yeniden doğrula"
+        : overview.CurrentPriceId is not null ? "Dönem sonunda değiştir" : "Güvenli ödemeye geç";
+    private void RequestStop(BillingPlanOption? option) { nextOption = option; confirmStop = true; focusConfirmation = true; }
+    private void CloseConfirmation() { confirmStop = false; nextOption = null; }
+    private void ConfirmKeyDown(KeyboardEventArgs args) { if (args.Key == "Escape") CloseConfirmation(); }
+    protected override async Task OnAfterRenderAsync(bool firstRender) { if (focusConfirmation) { focusConfirmation = false; await confirmationCancel.FocusAsync(); } }
+    private async Task ConfirmStopAsync()
+    {
+        if (workspace is null || currentUserId is null) return;
+        var target = nextOption?.PriceId; CloseConfirmation(); starting = true;
+        try { var result = await Subscriptions.StopRenewalAsync(workspace.Id, currentUserId, target); message = result.Message; success = result.Succeeded; await ReloadAsync(); }
+        catch (UnauthorizedAccessException) { forbidden = true; overview = null; }
+        finally { starting = false; }
+    }
+    private async Task SelectAsync(BillingPlanOption option)
+    {
+        if (workspace is null || overview is null || currentUserId is null) return;
+        var current = overview.Options.FirstOrDefault(x => x.PriceId == overview.CurrentPriceId);
+        if (current is not null && current.Interval != option.Interval) { RequestStop(option); return; }
+        starting = true; message = null;
+        try
+        {
+            if (current is not null)
+            {
+                var change = await Subscriptions.SchedulePlanChangeAsync(workspace.Id, currentUserId, option.PriceId);
+                message = change.Message; success = change.Succeeded; await ReloadAsync(); return;
+            }
+            var callback = Navigation.ToAbsoluteUri("api/payments/iyzico/callback").ToString();
+            var result = await Subscriptions.StartCheckoutAsync(workspace.Id, currentUserId, option.PriceId, callback);
+            message = result.Message; success = result.Ready;
+            if (result.Ready && result.CheckoutUrl is not null && result.Token is not null) { checkoutUrl = result.CheckoutUrl; checkoutToken = result.Token; StartPolling(); }
+            else if (result.Ready) await ReloadAsync();
+        }
+        catch (UnauthorizedAccessException) { forbidden = true; overview = null; message = null; }
+        finally { starting = false; }
+    }
     private void StartPolling(){polling?.Cancel();polling=new CancellationTokenSource(TimeSpan.FromMinutes(15));_ = PollAsync(polling.Token);}
-    private async Task PollAsync(CancellationToken token){try{while(!token.IsCancellationRequested&&workspace is not null&&checkoutToken is not null){await Task.Delay(TimeSpan.FromSeconds(3),token);var state=await Subscriptions.GetCheckoutStatusAsync(workspace.Id,checkoutToken,token);if(state=="success"||state=="failed"){await InvokeAsync(async()=>{checkoutUrl=null;success=state=="success";message=success?"Ödemeniz doğrulandı; aboneliğiniz etkinleştirildi.":"Ödeme tamamlanamadı.";await ReloadAsync();StateHasChanged();});return;}}}catch(OperationCanceledException){}}
+    private async Task PollAsync(CancellationToken token){try{while(!token.IsCancellationRequested&&workspace is not null&&currentUserId is not null&&checkoutToken is not null){await Task.Delay(TimeSpan.FromSeconds(3),token);var state=await Subscriptions.GetCheckoutStatusAsync(workspace.Id,currentUserId,checkoutToken,token);if(state=="success"||state=="failed"){await InvokeAsync(async()=>{checkoutUrl=null;success=state=="success";message=success?"Ödemeniz doğrulandı; aboneliğiniz etkinleştirildi.":"Ödeme tamamlanamadı.";await ReloadAsync();StateHasChanged();});return;}}}catch(OperationCanceledException){}catch(UnauthorizedAccessException){await InvokeAsync(()=>{forbidden=true;overview=null;checkoutUrl=null;StateHasChanged();});}}
     private void CloseCheckout(){polling?.Cancel();checkoutUrl=null;}
-    private static string StateLabel(SubscriptionState state)=>state switch{SubscriptionState.Trial=>"Deneme",SubscriptionState.Active=>"Aktif",SubscriptionState.PastDue=>"Ödeme bekleniyor",SubscriptionState.CancelAtPeriodEnd=>"Dönem sonunda değişecek",_=>state.ToString()};
+    private static string AriaPressed(bool pressed)=>pressed?"true":"false";
+    private string StateLabel(SubscriptionState state)=>state switch{SubscriptionState.Trial=>"Deneme",SubscriptionState.Active=>"Aktif",SubscriptionState.PastDue=>"Ödeme bekleniyor",SubscriptionState.CancelAtPeriodEnd=>overview?.RenewalStopped == true ? "Dönem sonunda sona erecek" : "Plan değişikliği bekliyor",SubscriptionState.Expired=>"Süresi doldu",SubscriptionState.Cancelled=>"İptal edildi",_=>state.ToString()};
     public ValueTask DisposeAsync(){polling?.Cancel();polling?.Dispose();return ValueTask.CompletedTask;}
 }

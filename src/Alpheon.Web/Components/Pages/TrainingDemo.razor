@@ -1,0 +1,179 @@
+@page "/demo"
+@layout MarketingLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Globalization
+@using Alpheon.Web.Components.Shared
+@using System.Text.Json
+@using System.Security.Cryptography
+@using System.Text
+@implements IDisposable
+@inject ITrainingMarketDemoService MarketDemo
+<PageTitle>Alpheon — Etkileşimli eğitim demosu</PageTitle>
+<div class="training-demo shell">
+    <header class="demo-heading"><div><p class="demo-eyebrow">ALPHEON / EĞİTİM ALANI</p><h1>Bir stratejinin izini sür.</h1><p>Bir strateji kur, geçmiş fiyatlarla test et, sanal parayla nasıl çalıştığını izle ve iki sonuç arasındaki farkı anla.</p></div><button type="button" class="demo-secondary" disabled="@busy" @onclick="Reset">Demoyu sıfırla</button></header>
+    <div class="demo-boundary"><div role="note"><strong>@(RealMode ? "Gerçek fiyatlar · simülasyon işlemleri" : "Hazır eğitim örneği")</strong><span>@(RealMode ? "Binance’in geçmiş 4 saatlik fiyatları kullanılır. İşlemler yalnızca simülasyondur; gerçek emir gönderilmez. API anahtarı gerekmez." : "Giriş veya API anahtarı gerekmez. Tüm sonuçlar hazır örneklerdir; gerçek işlem yapılmaz.")</span></div><label class="demo-source">Eğitim verisi<select disabled="@busy" @bind="dataMode" @bind:after="ChangeMode"><option value="synthetic">Hazır örnek (önerilen)</option><option value="market">Gerçek geçmiş fiyatlar</option></select></label></div>
+    <nav class="demo-steps" aria-label="Eğitim adımları">
+        @for (var i = 0; i < Steps.Length; i++)
+        {
+            var index = i;
+            <button type="button" disabled="@(busy || index > unlocked)" aria-current="@(step == index ? "step" : null)" @onclick="() => step = index"><span>@(index + 1). @Steps[index]</span><small>@(index < unlocked ? "Tamamlandı" : index == step ? "Bu adımdayız" : "Sıradaki adım")</small></button>
+        }
+    </nav>
+    <p class="demo-announcement" role="status" aria-live="polite">Adım @(step + 1) / 4 · @Steps[step]@(!string.IsNullOrWhiteSpace(message) ? " · " + message : "")</p>
+    <div class="demo-workspace">
+        <section class="demo-surface" aria-labelledby="demo-step-title">
+            @if (RealMode)
+            {
+                @if (step == 0)
+                {
+                    <div class="demo-section-head"><p class="demo-eyebrow">01 / GERÇEK VERİ SEÇİMİ</p><h2 id="demo-step-title">Geçmiş dönemini seç</h2><p>Tek enstrümanlı Spot / Long araştırması. Seçilen dönemden önceki 500 mum yalnız göstergelerin hazırlanması için kullanılır; bu kısımda işlem açılmaz.</p></div>
+                    <div class="demo-form"><label>Strateji adı<input maxlength="80" @bind="name" @bind:after="Invalidate" /></label><label>İşlem başına risk<select @bind="risk" @bind:culture="CultureInfo.InvariantCulture" @bind:after="Invalidate"><option value="0.5">%0,50 · Temkinli</option><option value="1">%1,00 · Dengeli</option><option value="1.5">%1,50 · Daha yüksek risk</option></select></label><label>Enstrüman<select @bind="symbol" @bind:after="Invalidate"><option value="BTCUSDT">BTC / USDT</option><option value="ETHUSDT">ETH / USDT</option><option value="SOLUSDT">SOL / USDT</option></select></label><DateField Label="Başlangıç günü (UTC)" @bind-Value="startDate" @bind-Value:after="Invalidate" Minimum="@(new DateOnly(2020, 6, 1))" Maximum="@DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-days)" ValidityChanged="value => startDateValid = value" Disabled="@busy" /><label>Dönem<select @bind="days" @bind:after="Invalidate"><option value="7">7 gün</option><option value="14">14 gün</option><option value="30">30 gün</option></select></label></div>
+                    <div class="demo-rule-grid"><article><span>Sermaye</span><strong>100.000 USDT</strong><small>Simülasyon bakiyesi</small></article><article><span>Piyasa</span><strong>Spot · Long</strong><small>Funding yok</small></article><article><span>Strateji</span><strong>4h trend · ATR stop</strong><small>BTC benchmark · tek pozisyon</small></article></div>
+                    <p class="demo-lesson">Başlangıç dahil, bitiş hariç UTC kesitidir. Dönem sonunda açık kalan pozisyonlar kapanmış nete eklenmez. Komisyon oranları varsayımdır; hesabınızın ücret tarifesi okunmaz.</p>
+                    <div class="demo-actions"><button class="demo-primary" @onclick="SaveStrategy">Stratejiyi hazırla ve devam et</button></div>
+                }
+                else if (step == 1)
+                {
+                    <div class="demo-section-head"><p class="demo-eyebrow">02 / GERÇEK MUM KAYDI</p><h2 id="demo-step-title">Gerçek veriyle geçmiş test</h2><p>@name · @symbol · @startDate.ToString("dd'/'MM'/'yyyy") – @startDate.AddDays(days).ToString("dd'/'MM'/'yyyy") UTC · Risk %@risk.ToString("0.00", Tr)</p></div>
+                    @if (marketResult is null)
+                    {
+                        <div class="demo-lesson"><h3>Piyasadan veriyi al ve motoru çalıştır.</h3><p>En fazla iki halka açık veri isteği. Aynı mum kaydıyla backtest ve iki yürütme senaryosu hesaplanır; süre sınırı 90 saniyedir.</p><button class="demo-primary" disabled="@(busy || !startDateValid)" @onclick="RunMarket">@(busy ? "Mumlar ve sonuçlar hazırlanıyor…" : "Gerçek veriyi al ve çalıştır")</button>@if (busy) { <button class="demo-secondary" @onclick="CancelRun">İptal et</button> }</div>
+                    }
+                    else
+                    {
+                        <div class="demo-rule-grid"><article><span>Kapanan pozisyon</span><strong>@Report.Backtest.ClosedPositions</strong><small>Motorun gerçek simülasyon çıktısı</small></article><article><span>Kapanmış net PnL</span><strong>@Money(Report.Backtest.NetPnl) USDT</strong><small>Komisyon @Money(Report.Backtest.Fees) USDT</small></article><article><span>Kazanma oranı</span><strong>@(Report.Backtest.WinRate is null ? "—" : "%" + Money(Report.Backtest.WinRate.Value))</strong><small>Sıfır işlemde oran hesaplanmaz</small></article></div>
+                        <div class="demo-chart"><div class="demo-chart-label"><strong>@symbol · gerçek kapanış fiyatları</strong><span>4 saat · USDT</span></div><svg viewBox="0 0 600 150" role="img" aria-label="Gerçek geçmiş kapanış fiyatları"><polyline points="@PricePoints" fill="none" stroke="#225c4a" stroke-width="3" /></svg><p>İlk @Money(marketResult.Candles[0].Close) → son @Money(marketResult.Candles[^1].Close) USDT. Bu grafik fiyatı gösterir, portföy getirisini değil.</p></div>
+                        <h3>Motorun kapanmış pozisyonları</h3><TradeSampleTable Trades="BacktestTrades" Asset="USDT" />
+                        @if (BacktestTrades.Count == 0) { <p>Bu dönemde kapanmış pozisyon yok. Filtreler işlem üretmek için gevşetilmez; farklı bir geçmiş dönem seçebilirsiniz.</p> }
+                        <div class="demo-provenance"><strong>Veri izi</strong><p>Kaynak: <a href="@marketResult.Source" target="_blank" rel="noopener noreferrer">Binance halka açık Spot mum verisi</a><br />Çekilme: @marketResult.FetchedAt.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss") UTC<br />@marketResult.CandleCount mum / seri: 500 ön hazırlık + @marketResult.Candles.Count dönem mumu. BTC benchmark aynı kesittir. Önbellek en fazla 30 dakikadır.</p><code>@marketResult.DataHash</code><a class="demo-secondary" download="alpheon-market-demo.json" href="@DownloadUrl">Mumları ve sonuçları JSON indir</a></div>
+                        <div class="demo-actions"><button class="demo-primary" @onclick="() => Move(2)">Sanal deneme simülasyonuna geç</button></div>
+                    }
+                }
+                else if (step == 2 && marketResult is not null)
+                {
+                    <div class="demo-section-head"><p class="demo-eyebrow">03 / TARİHSEL YÜRÜTME</p><h2 id="demo-step-title">Sanal deneme simülasyonunu incele</h2><p>Gerçek mumlar üzerinde varsayımlı emir dolumları. Canlı paper hesabı ve gerçekleşmiş borsa işlemleri değildir.</p></div>
+                    <label class="demo-scenario">Yürütme senaryosu<select @bind="scenario"><option value="normal">Bir mum gecikme · %90 dolum</option><option value="costs">Gecikme ve artan maliyet</option></select></label>
+                    <div class="demo-lesson"><strong>@MarketAssumptions</strong><p>Backtest: %0,075 komisyon, 2 baz puan spread, 5 baz puan kayma, sonraki mumda tam dolum. Funding her senaryoda 0; Spot / Long.</p></div>
+                    <div class="demo-rule-grid"><article><span>Kapanan pozisyon</span><strong>@Report.Paper.ClosedPositions</strong><small>Tarihsel simülasyon</small></article><article><span>Kapanmış net PnL</span><strong>@Money(Report.Paper.NetPnl) USDT</strong><small>Açık pozisyon hariç</small></article><article><span>Açık pozisyon</span><strong>@MarketScenario!.Positions.Count</strong><small>Kapanmış nete dahil edilmez</small></article></div>
+                    <h3>Dönem sonundaki açık pozisyonlar</h3><div class="demo-position-grid">@foreach (var position in MarketScenario!.Positions) { <article><strong>@position.Symbol · @position.Direction</strong><span>Giriş @Money(position.EntryPrice) · Stop @Money(position.Stop) USDT</span><small>Kalan miktar @position.Quantity.ToString("0.########", Tr)</small></article> }</div>
+                    @if (MarketScenario.Positions.Count == 0) { <p>Dönem sonunda açık pozisyon yok.</p> }
+                    <h3>Motorun karar kayıtları</h3><p>Geçen sinyaller öncelikli, ardından en son reddedilenler; en fazla 12 kayıt. Koşulların geçmesi emir dolumu anlamına gelmez.</p><div class="demo-signals">@foreach (var decision in MarketScenario.Decisions) { <article><strong>@decision.Symbol</strong><span class="@(decision.Passed ? "demo-good" : "demo-warn")">@(decision.Passed ? "Sinyal koşulları uygun" : "Koşullar geçmedi")</span><small>@decision.Timestamp.ToString("dd'/'MM'/'yyyy HH:mm") UTC</small><p>@DecisionReason(decision.Reason)</p></article> }</div>
+                    @if (MarketScenario.Decisions.Count == 0) { <p>Bu kesitte değerlendirme kaydı yok; motorun risk durdurması yeni kararları engellemiş olabilir.</p> }
+                    <details class="demo-trades"><summary>@PaperTrades.Count kapanmış simülasyon pozisyonunu incele</summary><TradeSampleTable Trades="PaperTrades" Asset="USDT" /></details>
+                    <div class="demo-actions"><button class="demo-primary" @onclick="() => Move(3)">Senaryo farkını incele</button></div>
+                }
+                else if (marketResult is not null)
+                {
+                    <div class="demo-section-head"><p class="demo-eyebrow">04 / SENARYO KARŞILAŞTIRMASI</p><h2 id="demo-step-title">Aynı piyasada yürütme farkı</h2><p>Bu fark, varsayımların etkisidir. Canlı paper sapması olarak yorumlanamaz.</p></div>
+                    <div class="demo-form"><label>Yürütme senaryosu<select @bind="scenario"><option value="normal">Bir mum gecikme · %90 dolum</option><option value="costs">Gecikme ve artan maliyet</option></select></label><label class="demo-checkbox"><input type="checkbox" @bind="versionMismatch" />Farklı strateji sürümünü dene</label></div>
+                    <p class="demo-lesson">@MarketAssumptions</p>
+                    @if (versionMismatch) { <div class="demo-error" role="alert">Karşılaştırma engellendi: farklı kurallı sürümleri yürütme farkı olarak kıyaslamayın.</div> }
+                    else { <DriftResults Report="Report" ComparisonLabel="Tarihsel simülasyon" /> }
+                    <div class="demo-actions"><a class="demo-secondary" download="alpheon-market-demo.json" href="@DownloadUrl">Mumları ve sonuçları JSON indir</a><button class="demo-secondary" @onclick="() => step = 0">Başka dönem seç</button></div>
+                }
+                @if (error is not null) { <p class="demo-error" role="alert">@error</p> }
+            }
+            else if (step == 0)
+            {
+                <div class="demo-section-head"><p class="demo-eyebrow">01 / KURALLAR</p><h2 id="demo-step-title">Stratejini hazırla</h2><p>BTC, ETH ve SOL için hazır bir eğilim takip stratejisi. Seçtiğin risk, örnek işlemlerin büyüklüğünü ve sonuçlarını değiştirir.</p></div>
+                <div class="demo-form"><label>Strateji adı<input maxlength="80" @bind="name" @bind:after="Invalidate" /></label><label>İşlem başına risk<select @bind="risk" @bind:culture="CultureInfo.InvariantCulture" @bind:after="Invalidate"><option value="0.5">%0,50 · Temkinli</option><option value="1">%1,00 · Dengeli</option><option value="1.5">%1,50 · Daha yüksek risk</option></select></label></div>
+                <div class="demo-rule-grid"><article><span>Sanal bakiye</span><strong>100.000 TRY</strong><small>Gerçek para değildir</small></article><article><span>İşlem yönü</span><strong>Yükseliş ve düşüş</strong><small>Vadeli piyasa · fonlama ücreti dahil</small></article><article><span>Coinler</span><strong>BTC · ETH · SOL</strong><small>Sonuçlar TRY ile hesaplanır</small></article></div>
+                <div class="demo-rule-list"><div><strong>Yön</strong><span>Fiyatın genel eğilimine 4 saatlik mumlarla bakılır</span></div><div><strong>Giriş</strong><span>Eğilim yönünde güçlü bir hareket ve yeterli işlem hacmi</span></div><div><strong>Koruma</strong><span>Fiyat ters giderse zarar otomatik durdurulur · en fazla 3 açık işlem</span></div><div><strong>Çıkış</strong><span>Riske edilen tutarın 1,5 katı kâr görülünce bir kısmı satılır, kalanı fiyatı takip eden zarar durdurmayla korunur</span></div></div>
+                @if (error is not null) { <p class="demo-error" role="alert">@error</p> }
+                <div class="demo-actions"><button class="demo-primary" @onclick="SaveStrategy">Stratejiyi hazırla ve devam et</button></div>
+            }
+            else if (step == 1)
+            {
+                <div class="demo-section-head"><p class="demo-eyebrow">02 / GEÇMİŞ ÖRNEĞİ</p><h2 id="demo-step-title">Geçmiş test sonucunu incele</h2><p><strong>@name · v1</strong> · Risk %@risk.ToString("0.00", Tr) · 1–30 Eylül 2026</p></div>
+                @if (!backtestReady)
+                {
+                    <div class="demo-lesson"><h3>Önce maliyetleri hesaba kat.</h3><p>Hazır örnekte 18 kapanan işlem var. Net sonuç; alım-satım komisyonlarını, fonlama ücretini ve emrin istenen fiyattan biraz farklı gerçekleşmesini içerir.</p><button class="demo-primary" @onclick="RunBacktest">Örnek testi çalıştır</button></div>
+                }
+                else
+                {
+                    var totals = Report.Backtest;
+                    <div class="demo-rule-grid"><article><span>Kapanan işlem</span><strong>@totals.ClosedPositions</strong><small>Açılıp kapanan işlemler</small></article><article><span>Net kâr / zarar</span><strong>@Money(totals.NetPnl) TRY</strong><small>Komisyon @Money(totals.Fees) TRY</small></article><article><span>Kazanma oranı</span><strong>%@Money(totals.WinRate ?? 0)</strong><small>Örneklem büyüklüğü: 18</small></article></div>
+                    <div class="demo-chart" aria-label="Örnek işlemlerin birikimli net sonucu"><div class="demo-chart-label"><strong>Kapanan işlemlerin toplam sonucu</strong><span>Açık işlemler dahil değil</span></div><svg viewBox="0 0 600 150" role="img" aria-label="18 örnek işlemin birikimli net sonuç grafiği"><path d="M10 125H590M10 75H590M10 25H590" stroke="#d6dfd8" fill="none" /><polyline points="@ChartPoints" fill="none" stroke="#225c4a" stroke-width="3" /></svg><p>Başlangıç 0 TRY → @Money(totals.NetPnl) TRY.</p></div>
+                    <h3>Örnek işlemler</h3><TradeSampleTable Trades="BacktestTrades" />
+                    <div class="demo-lesson"><strong>Öğrenme notu</strong><p>Geçmişte kazandıran bir strateji gelecekte de kazandıracak demek değildir. Önce sanal parayla denemek bu yüzden önemlidir.</p></div>
+                    <div class="demo-actions"><button class="demo-secondary" @onclick="RunBacktest">Örneği yeniden çalıştır</button><button class="demo-primary" @onclick="() => Move(2)">Sanal denemeye geç</button></div>
+                }
+            }
+            else if (step == 2)
+            {
+                <div class="demo-section-head"><p class="demo-eyebrow">03 / KARAR TAKİBİ</p><h2 id="demo-step-title">Sanal denemeyi izle</h2><p>Aynı stratejinin 30 günlük hazır sanal deneme kaydı. Gerçek para kullanılmaz.</p></div>
+                <label class="demo-scenario">Yürütme senaryosu<select @bind="scenario"><option value="normal">Normal maliyet farkı</option><option value="costs">Artan komisyon ve dolum kayması</option></select></label>
+                <div class="demo-rule-grid"><article><span>Kapanan işlem</span><strong>@Report.Paper.ClosedPositions</strong><small>3 örnek işleme girilemedi</small></article><article><span>Net kâr / zarar</span><strong>@Money(Report.Paper.NetPnl) TRY</strong><small>@ScenarioLabel</small></article><article><span>Açık işlem</span><strong>2</strong><small>Henüz sonuca dahil değil</small></article></div>
+                <h3>Açık işlem örnekleri</h3><div class="demo-position-grid"><article><strong>BTC/TRY · Yükseliş</strong><span>Giriş 3.420.000 · Zarar durdurma 3.350.000</span><small>Risk bütçesi @Money(1000 * risk) TRY · İlk kâr hedefi bekleniyor</small></article><article><strong>ETH/TRY · Düşüş</strong><span>Giriş 138.000 · Zarar durdurma 140.800</span><small>Risk bütçesi @Money(1000 * risk) TRY · Takip eden zarar durdurma</small></article></div>
+                <h3>İşlem kararları</h3><div class="demo-signals">@foreach (var signal in Signals) { <article><strong>@signal.Symbol</strong><span class="@(signal.Passed ? "demo-good" : "demo-warn")">@(signal.Passed ? "Koşullar uygun" : "Giriş engellendi")</span><p>@signal.Reason</p></article> }</div>
+                <details class="demo-trades"><summary>15 kapanan sanal işlemi incele</summary><TradeSampleTable Trades="PaperTrades" /></details>
+                <div class="demo-actions"><button class="demo-secondary" @onclick="() => step = 1">Geçmiş teste dön</button><button class="demo-primary" @onclick="() => Move(3)">Farkı incele</button></div>
+            }
+            else
+            {
+                <div class="demo-section-head"><p class="demo-eyebrow">04 / BEKLENTİ VE GÖZLEM</p><h2 id="demo-step-title">Farkın nereden geldiğini araştır</h2><p><strong>@name · v1</strong> · Aynı bakiye, para birimi ve 30 günlük dönem</p></div>
+                <div class="demo-form"><label>Yürütme senaryosu<select @bind="scenario"><option value="normal">Normal maliyet farkı</option><option value="costs">Artan komisyon ve dolum kayması</option></select></label><label class="demo-checkbox"><input type="checkbox" @bind="versionMismatch" />Farklı strateji sürümünü dene</label></div>
+                @if (versionMismatch) { <div class="demo-error" role="alert"><strong>Karşılaştırma engellendi</strong><p>Geçmiş test 1. sürümle, sanal deneme 2. sürümle yapıldı; kuralları farklı. Doğru karşılaştırma için 2. sürümü aynı dönemde yeniden test et.</p></div> }
+                else { <DriftResults Report="Report" /> }
+                <div class="demo-complete"><strong>Eğitim akışı tamamlandı.</strong><p>Strateji → geçmiş test → sanal deneme → farkı anlama. Kendi hesabında aynı adımları gerçek verilerle izleyebilirsin.</p><a class="demo-primary" href="/uygulama/raporlar">Kendi raporlarına git</a></div>
+                <div class="demo-actions"><button class="demo-secondary" @onclick="() => step = 2">Sanal denemeye dön</button><button class="demo-secondary" @onclick="Reset">Yeni örnekle başla</button></div>
+            }
+        </section>
+        <aside class="demo-coach"><span class="demo-eyebrow">BU ADIMDA ÖĞREN</span><h3>@Lessons[step].Title</h3><p>@(RealMode && step == 0 ? "100.000 USDT simülasyon sermayesinde %1 risk, işlem başına 1.000 USDT kayıp bütçesidir; pozisyonun nominal büyüklüğü değildir." : Lessons[step].Text)</p><dl><div><dt>Strateji</dt><dd>@name</dd></div><div><dt>Risk bütçesi</dt><dd>@Money(1000 * risk) @(RealMode ? "USDT" : "TRY") / işlem</dd></div><div><dt>Veri türü</dt><dd>@(RealMode ? "Gerçek geçmiş fiyatlar / simülasyon" : "Hazır örnek")</dd></div></dl><p class="demo-coach-note">Demo durumu bu sayfa oturumunda tutulur. Yenileme veya sıfırlama başlangıç örneğine döner.</p></aside>
+    </div>
+</div>
+@code {
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+    private static readonly string[] Steps = ["Strateji", "Geçmiş test", "Sanal deneme", "Farkı anla"];
+    private static readonly (string Title, string Text)[] Lessons = [("Riski para birimiyle düşün.", "100.000 TRY sermayede %1 risk, işlem başına 1.000 TRY kayıp bütçesidir. Bu, pozisyonun nominal büyüklüğü değildir."), ("Masraflardan sonra kalana bak.", "Net sonuç, komisyon ve diğer masraflar düşüldükten sonra kalan tutardır. Henüz kapanmamış işlemleri bu toplama katma."), ("İşlem açılmaması da bir karardır.", "Düşük işlem hacmi, yüksek maliyet veya açık işlem sınırı girişleri engelleyebilir. Geçmiş testteki her işlem sanal denemede gerçekleşmeyebilir."), ("Aynı şeyleri karşılaştır.", "Strateji sürümü, bakiye, para birimi ve dönem aynı olmalı. Sonra işlem sayısına, masraflara ve eşleşen işlemlere bak.")];
+    private static readonly (string Symbol, bool Passed, string Reason)[] Signals = [("BTC/TRY", true, "Trend ve kırılım uygun; likidite kontrolü geçti."), ("ETH/TRY", true, "Short rejimi uygun; risk bütçesi sınır içinde."), ("SOL/TRY", false, "Spread maliyeti giriş eşiğini aşıyor."), ("BTC/TRY", false, "Aynı sembolde pozisyon zaten açık."), ("ETH/TRY", false, "Kapanmış mumda kırılım teyidi yok."), ("SOL/TRY", false, "En fazla açık pozisyon sınırına ulaşıldı.")];
+    private int step, unlocked;
+    private string name = "Dengeli trend araştırması", scenario = "normal";
+    private decimal risk = 1m;
+    private bool backtestReady, versionMismatch;
+    private string? error, message;
+    private string ScenarioLabel => scenario == "costs" ? "Artan maliyet senaryosu" : "Normal maliyet senaryosu";
+    private string dataMode = "synthetic", symbol = "ETHUSDT";
+    private int days = 30;
+    private bool startDateValid = true;
+    private DateOnly startDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-30);
+    private bool busy;
+    private TrainingMarketResult? marketResult;
+    private CancellationTokenSource? runCancellation;
+    private bool RealMode => dataMode == "market";
+    private TrainingMarketScenario? MarketScenario => scenario == "costs" ? marketResult?.Costs : marketResult?.Normal;
+    private string MarketAssumptions => "Ek bir 4 saatlik mum gecikmesi ve %90 dolum" + (scenario == "costs" ? "; %0,15 komisyon ve 15 baz puan kayma, 2 baz puan spread." : "; %0,075 komisyon ve 5 baz puan kayma, 2 baz puan spread.");
+    private IReadOnlyList<DriftTrade> BacktestTrades => RealMode ? marketResult?.Backtest.Trades ?? [] : TrainingDemoData.Backtest(risk);
+    private IReadOnlyList<DriftTrade> PaperTrades => RealMode ? MarketScenario?.Trades ?? [] : TrainingDemoData.Paper(risk, scenario == "costs");
+    private DriftAnalysisReport Report => RealMode && marketResult is not null ? DriftAnalysisCalculator.Compare(BacktestTrades, PaperTrades,
+        new DateTimeOffset(startDate.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero), new DateTimeOffset(startDate.AddDays(days).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero),
+        "USDT", 100_000, marketResult.ConfigHash, marketResult.DataHash, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(MarketScenario)))),
+        ["Gerçek Binance Spot 4h mumları, aynı veri kesiti ve ortak Alpheon motoru. İşlemler simülasyondur; gerçek paper gözlemi değildir.", "Başlangıç dahil, bitiş hariç UTC kesitinde açılıp kapanan tam pozisyonlar. Açık pozisyon MTM hariçtir.", MarketAssumptions, "100.000 USDT simülasyon sermayesi; Spot Long, funding 0. 500 ön hazırlık mumu işlem dönemine dahil değildir."]) : TrainingDemoData.Report(risk, scenario == "costs");
+    private string DownloadUrl => "data:application/json;base64," + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(marketResult, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true })));
+    private string PricePoints => Points(marketResult?.Candles.Select(x => x.Close).ToList() ?? [0, 0]);
+    private static string Points(IReadOnlyList<decimal> values) { var min = values.Min(); var range = Math.Max(1, values.Max() - min); return string.Join(" ", values.Select((value, i) => FormattableString.Invariant($"{10 + i * 580m / Math.Max(1, values.Count - 1):0.##},{130 - (value - min) / range * 110:0.##}"))); }
+    private static string DecisionReason(string reason) => string.Join(" · ", reason.Split(", ").Select(x => x switch { "WARMUP" => "Ön hazırlık yetersiz", "LOW_VOLUME" => "Likidite yetersiz", "BETA" => "BTC ilişkisi sınır dışında", "VOLATILITY" => "Oynaklık sınırı", "NO_ENTRY_REGIME" => "Giriş rejimi uygun değil", "SIGNAL_FILTERS_PASSED" => "Sinyal filtreleri geçti", _ => x }));
+    private static string Money(decimal value) => value.ToString("N2", Tr);
+    private string ChartPoints
+    {
+        get { var values = new List<decimal> { 0 }; foreach (var trade in BacktestTrades) values.Add(values[^1] + trade.NetPnl); var min = values.Min(); var range = Math.Max(1, values.Max() - min); return string.Join(" ", values.Select((value, i) => FormattableString.Invariant($"{10 + i * 580m / (values.Count - 1):0.##},{130 - (value - min) / range * 110:0.##}"))); }
+    }
+    private void Invalidate() { unlocked = 0; backtestReady = false; marketResult = null; versionMismatch = false; error = null; message = "Kurallar değişti; sonuçları yeniden hazırlayın."; }
+    private void ChangeMode() { step = 0; scenario = "normal"; Invalidate(); }
+    private void SaveStrategy() { if (RealMode && !startDateValid) { error = "Başlangıç tarihini gg/aa/yyyy biçiminde düzeltin."; return; } if (string.IsNullOrWhiteSpace(name) || name.Trim().Length > 80 || risk is < .25m or > 2m) { error = "Strateji adı ve geçerli risk seçimi gerekir."; return; } if (RealMode && (startDate < new DateOnly(2020, 6, 1) || startDate > DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-days))) { error = "Dönemi 01/06/2020 sonrasındaki kapanmış geçmiş günlerden seçin; seçilen bitiş gelecekte olamaz."; return; } name = name.Trim(); error = null; Move(1); }
+    private async Task RunMarket()
+    {
+        if (busy || !startDateValid) return;
+        busy = true; error = null; marketResult = null; message = "Gerçek veri ve motor sonucu hazırlanıyor.";
+        runCancellation = new();
+        try { marketResult = await MarketDemo.RunAsync(new(symbol, startDate, days, risk), runCancellation.Token); unlocked = 2; message = $"{marketResult.Candles.Count} dönem mumu ve {marketResult.Backtest.Trades.Count} kapanmış pozisyon hazırlandı."; }
+        catch (OperationCanceledException) { message = "İşlem iptal edildi; sonuç üretilmedi."; }
+        catch (Exception ex) { error = ex is InvalidOperationException or InvalidDataException ? ex.Message : "Gerçek veri örneği hazırlanamadı. Sunucu yapılandırmasını kontrol edip yeniden deneyin."; message = "Sonuç üretilmedi."; }
+        finally { busy = false; runCancellation.Dispose(); runCancellation = null; }
+    }
+    private void CancelRun() => runCancellation?.Cancel();
+    public void Dispose() => runCancellation?.Cancel();
+    private void RunBacktest() { backtestReady = true; unlocked = 2; versionMismatch = false; message = "18 örnek pozisyon hazırlandı."; }
+    private void Move(int value) { step = value; unlocked = Math.Max(unlocked, value); message = null; }
+    private void Reset() { step = unlocked = 0; dataMode = "synthetic"; symbol = "ETHUSDT"; days = 30; startDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-30); marketResult = null; name = "Dengeli trend araştırması"; risk = 1; scenario = "normal"; backtestReady = versionMismatch = false; error = null; message = "Demo başlangıç durumuna döndü."; }
+}

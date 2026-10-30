@@ -1,0 +1,17 @@
+.flow-page { min-width: 0; }
+.flow-actions, .flow-recordings, .flow-status { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem; margin-block: 1rem; }
+.flow-status { padding: 1rem; border: 1px solid var(--app-line); border-radius: .75rem; background: var(--app-surface); font-size: .875rem; }
+.flow-status strong { flex-basis: 100%; }
+.flow-status[data-state=error], .flow-error { color: #a43845; }
+.flow-status[data-state=reconnecting], .flow-status[data-state=delayed] { border-color: #a77818; }
+.flow-recordings label { display: grid; gap: .4rem; min-width: 0; flex: 1 1 18rem; }
+.flow-recordings select { min-height: 44px; width: 100%; padding: .6rem; background: var(--app-surface); color: var(--app-ink); border: 1px solid var(--app-line); border-radius: .6rem; }
+.flow-actions button, .flow-recordings button { min-height: 44px; }
+.flow-actions label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .875rem; }
+.flow-actions select { min-height: 2.75rem; max-width: 100%; padding: .5rem .75rem; background: var(--app-surface); color: var(--app-ink); border: 1px solid var(--app-line); border-radius: .6rem; }
+.flow-note { font-size: .875rem; line-height: 1.6; color: var(--app-muted); }
+
+.flow-actions { justify-content: flex-start; }
+.flow-actions > .button { margin-inline: 0; }
+.flow-page > .progressive-panel { margin-block: .75rem 0; }
+@media (max-width: 47.99rem) { .flow-actions > label, .flow-actions > .button { flex: 1 1 100%; inline-size: 100%; } .flow-actions select { flex: 1 1 auto; } }

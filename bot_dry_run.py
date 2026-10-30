@@ -1,4 +1,4 @@
-"""Read-only Binance futures data + persistent long/short paper trading.
+"""Read-only Binance market data + persistent spot/perpetual paper trading.
 
 No order endpoint, API key or real-money side effect exists in this file.
 Signals and fills use the shared engine from ``alpheon_core.py``.
@@ -38,6 +38,8 @@ from alpheon_core import (
     calculate_indicators,
     force_flatten,
     mark_to_market,
+    normalize_asset,
+    normalize_exchange_symbol,
     prepare_symbol_frame,
     rank_signals,
     report_to_text,
@@ -74,7 +76,9 @@ class PaperTradingBot:
         # StrategyConfig() is the existing 4H control; the 1H+4H profile must be
         # selected explicitly by the command line after validation.
         self.config = config or StrategyConfig()
-        self.provider = provider or MarketDataProvider()
+        self.provider = provider or MarketDataProvider(market_type=self.config.market_type)
+        if getattr(self.provider, "market_type", self.config.market_type) != self.config.market_type:
+            raise ValueError("veri sağlayıcı piyasa türü strateji ayarıyla eşleşmiyor")
         self.ledger = SQLiteLedger(db_file, initial_capital=self.config.initial_capital)
         self.execution = ExecutionSimulator(self.config)
         self.risk = RiskManager(self.config)
@@ -101,20 +105,30 @@ class PaperTradingBot:
         fetch_limit = self.config.warmup_bars + 1
         regime_limit = self.config.warmup_bars + 1
         btc = self.provider.fetch_klines(
-            "BTCUSDT", interval=self.config.regime_timeframe, limit=regime_limit
+            self.config.benchmark_symbol, interval=self.config.regime_timeframe, limit=regime_limit
         )
         if self.config.dynamic_universe:
             snapshot = self.ledger.latest_universe_snapshot()
             today = pd.Timestamp.now(tz="UTC").date()
-            if snapshot is None or snapshot.as_of.date() != today:
+            stored_config = self.ledger.get_bot_state().get("runtime", {}).get("strategy_config")
+            current_config = json.loads(json.dumps(asdict(self.config)))
+            if (
+                snapshot is None
+                or snapshot.as_of.date() != today
+                or any(not symbol.endswith(self.config.quote_asset) for symbol in snapshot.symbols)
+                or (stored_config is not None and stored_config != current_config)
+            ):
                 snapshot = self.provider.select_liquid_universe(
-                    top_n=self.config.universe_size,
+                    top_n=min(self.config.universe_size, len(self.config.selected_instruments)) if self.config.selected_instruments else self.config.universe_size,
                     lookback_days=self.config.universe_lookback_days,
+                    quote_assets=(self.config.quote_asset,),
+                    excluded_symbols=self.config.excluded_instruments,
+                    allowed_symbols=self.config.selected_instruments or None,
                 )
                 self.ledger.save_universe_snapshot(snapshot)
             symbols = list(snapshot.symbols)
         else:
-            symbols = list(CORE_PORTFOLIO)
+            symbols = [symbol for symbol in (self.config.selected_instruments or CORE_PORTFOLIO) if symbol not in self.config.excluded_instruments]
         for row in self.ledger.open_positions():
             if row["symbol"] not in symbols:
                 symbols.append(row["symbol"])
@@ -185,9 +199,32 @@ class PaperTradingBot:
             self.notifier.send(
                 f"risk-halt:{reason}:{timestamp.date().isoformat()}",
                 f"Alpheon yeni girişleri durdurdu | neden={reason} | zaman={timestamp.isoformat()}",
+                "risk_stop",
             )
         except Exception:
             logging.exception("Telegram risk durdurma bildirimi gönderilemedi")
+
+    def _notify_legacy_direct_summaries(self, latest: pd.Timestamp, state: Any) -> None:
+        """Keep standalone Telegram summaries without duplicating SaaS period summaries."""
+        if self.notifier.outbox_only:
+            return
+        try:
+            self.notifier.send(
+                f"daily-summary:{latest.date().isoformat()}",
+                f"Alpheon günlük durum | equity={state.equity:.2f} | net={state.realized_total:+.2f} | "
+                f"açık={len(state.positions)} | DD=%{state.drawdown * 100:.2f} | {self.config.settlement_asset}",
+                "daily_summary",
+            )
+            if latest.weekday() == 0:
+                iso = latest.isocalendar()
+                self.notifier.send(
+                    f"weekly-summary:{iso.year}-W{iso.week:02d}",
+                    f"Alpheon haftalık durum | equity={state.equity:.2f} | net={state.realized_total:+.2f} | "
+                    f"açık={len(state.positions)} | DD=%{state.drawdown * 100:.2f} | {self.config.settlement_asset}",
+                    "weekly_summary",
+                )
+        except Exception:
+            logging.error("Telegram yerel dönem özeti gönderilemedi; hata_turu=%s", sys.exc_info()[0].__name__)
 
     def _load_runtime_state(self, state: Any) -> dict[str, str]:
         runtime = self.ledger.get_bot_state().get("runtime", {})
@@ -239,14 +276,15 @@ class PaperTradingBot:
             position=event["position"],
             history=history,
         )
-        if applied and event["event_type"] in {"ENTRY", "EXIT", "TP1", "STOP", "TIME_EXIT"}:
+        action = str(history.get("action", event["event_type"])).upper()
+        if applied and action in {"ENTRY", "CLOSE", "PARTIAL_TP1"}:
             symbol = history.get("symbol", event["position"].symbol)
-            action = history.get("action", event["event_type"])
             try:
                 self.notifier.send(
                     f"trade:{event['event_id']}",
                     f"Alpheon {action} | {symbol} | fiyat={history.get('price', '-')} | "
-                    f"net={float(history.get('net_pnl', 0.0)):+.2f} USDT",
+                    f"net={float(history.get('net_pnl', 0.0)):+.2f} {self.config.settlement_asset}",
+                    "position_lifecycle",
                 )
             except Exception:
                 logging.exception("Telegram işlem bildirimi gönderilemedi")
@@ -460,6 +498,15 @@ class PaperTradingBot:
                 continue
             scheduled = latest + self.config.timeframe_delta
             self.ledger.save_pending(signal, scheduled)
+            try:
+                self.notifier.send(
+                    f"signal:{signal.symbol}:{latest.isoformat()}:{signal.direction}",
+                    f"Alpheon yeni sinyal | {signal.symbol} | {signal.direction} | skor={signal.score:.2f} | "
+                    f"planlanan mum={scheduled.isoformat()}",
+                    "new_signal",
+                )
+            except Exception:
+                logging.exception("Telegram sinyal bildirimi kuyruğa alınamadı")
             scheduled_count += 1
             logging.info(
                 "🏆 EN İYİ ADAY %s %s | skor=%.2f | rejim=%s | bir sonraki mum açılışı=%.1fh sonra",
@@ -479,6 +526,7 @@ class PaperTradingBot:
             )
         )
         btc, assets, funding = self._fetch_frames()
+        self.ledger.save_market_candles({self.config.benchmark_symbol: btc, **assets})
         latest_candidates = [frame.iloc[-1]["timestamp"] for frame in assets.values()]
         latest = min(utc_timestamp(value) for value in latest_candidates)
         prepared = {symbol: prepare_symbol_frame(frame, btc, self.config) for symbol, frame in assets.items()}
@@ -526,14 +574,7 @@ class PaperTradingBot:
                 connection_status="CONNECTED",
             )
         )
-        try:
-            self.notifier.send(
-                f"daily-summary:{latest.date().isoformat()}",
-                f"Alpheon günlük durum | equity={state.equity:.2f} | net={state.realized_total:+.2f} | "
-                f"açık={len(state.positions)} | DD=%{state.drawdown * 100:.2f}",
-            )
-        except Exception:
-            logging.exception("Telegram günlük özet gönderilemedi")
+        self._notify_legacy_direct_summaries(latest, state)
         self.print_status(state)
         return state
 
@@ -541,7 +582,7 @@ class PaperTradingBot:
         current = state or self.ledger.load_state()
         print("\n" + "=" * 100)
         print(
-            f"ALPHEON PAPER FUTURES | Equity: {current.equity:.2f} USDT | "
+            f"ALPHEON PAPER {self.config.market_type.upper()} | Equity: {current.equity:.2f} {self.config.settlement_asset} | "
             f"Cash: {current.cash:.2f} | Open risk: {current.open_risk:.2f} | "
             f"Unrealized: {current.unrealized_pnl:+.2f} | Fees: {current.fees:.2f} | "
             f"Funding: {current.funding:+.2f} | DD: {current.drawdown * 100:.2f}% | "
@@ -575,7 +616,7 @@ def paper_test_deadline(duration_days: float | None, *, now: datetime | None = N
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-    parser = argparse.ArgumentParser(description="Alpheon long/short perpetual futures paper trader")
+    parser = argparse.ArgumentParser(description="Alpheon parametrik spot/perpetual paper trader")
     parser.add_argument("--once", action="store_true", help="Tek bir paper cycle çalıştır")
     parser.add_argument(
         "--duration-days",
@@ -593,7 +634,19 @@ def main() -> None:
     )
     parser.add_argument("--timeframe", default=None, help="Profilin giriş mum aralığını açıkça değiştir")
     parser.add_argument("--regime-timeframe", default=None, help="Profilin BTC rejim aralığını açıkça değiştir")
+    parser.add_argument(
+        "--risk-per-trade",
+        type=float,
+        default=None,
+        help="İşlem başına equity riski (0.005, 0.0075, 0.01, 0.015 veya 0.02)",
+    )
     parser.add_argument("--static-universe", action="store_true", help="Dinamik ilk-20 yerine eski çekirdek listeyi kullan")
+    parser.add_argument("--market-type", choices=("perpetual", "spot"), default="perpetual", help="Paper piyasa türü")
+    parser.add_argument("--quote-asset", default="USDT", help="Evrenin kotasyon varlığı: USDT, USDC, TRY vb.")
+    parser.add_argument("--settlement-asset", default=None, help="Paper bakiye ve PnL varlığı; varsayılan quote asset")
+    parser.add_argument("--benchmark-symbol", default=None, help="Rejim referansı; ör. BTCUSDC veya BTC/TRY")
+    parser.add_argument("--symbols", default=None, help="Virgülle işlem çiftleri; ör. ETH/USDC,SOL/USDC")
+    parser.add_argument("--config", type=Path, default=None, help="Sürümlü strateji JSON dosyası; SaaS deployment worker kullanır")
     args = parser.parse_args()
     if args.once and args.duration_days is not None:
         parser.error("--once ve --duration-days birlikte kullanılamaz")
@@ -603,13 +656,34 @@ def main() -> None:
         parser.error(str(error))
     configure_logging(Path(args.log))
     try:
-        if args.profile == "candidate":
+        if args.config is not None:
+            from strategy_job import load_config
+
+            config = load_config(args.config)
+        else:
+            config = None
+        normalized_quote = normalize_asset(args.quote_asset)
+        settlement_asset = normalize_asset(args.settlement_asset or normalized_quote)
+        benchmark_symbol = normalize_exchange_symbol(args.benchmark_symbol or f"BTC{normalized_quote}")
+        selected_instruments = tuple(
+            normalize_exchange_symbol(item) for item in args.symbols.split(",") if item.strip()
+        ) if args.symbols else ()
+        allowed_directions = ("LONG",) if args.market_type == "spot" else ("LONG", "SHORT")
+        if config is not None:
+            pass
+        elif args.profile == "candidate":
             signal_timeframe = args.timeframe or "1h"
             config = StrategyConfig.paper_candidate(
                 timeframe=signal_timeframe,
                 signal_timeframe=signal_timeframe,
                 regime_timeframe=args.regime_timeframe or "4h",
                 dynamic_universe=not args.static_universe,
+                market_type=args.market_type,
+                quote_asset=normalized_quote,
+                settlement_asset=settlement_asset,
+                benchmark_symbol=benchmark_symbol,
+                selected_instruments=selected_instruments,
+                allowed_directions=allowed_directions,
             )
         else:
             signal_timeframe = args.timeframe or "4h"
@@ -618,7 +692,18 @@ def main() -> None:
                 signal_timeframe=signal_timeframe,
                 regime_timeframe=args.regime_timeframe or "4h",
                 dynamic_universe=False,
+                market_type=args.market_type,
+                quote_asset=normalized_quote,
+                settlement_asset=settlement_asset,
+                benchmark_symbol=benchmark_symbol,
+                selected_instruments=selected_instruments,
+                allowed_directions=allowed_directions,
             )
+        if args.risk_per_trade is not None:
+            allowed_risks = (0.005, 0.0075, 0.01, 0.015, 0.02)
+            if not any(abs(args.risk_per_trade - value) < 1e-9 for value in allowed_risks):
+                raise ValueError("risk-per-trade yalnızca %0,50, %0,75, %1,00, %1,50 veya %2,00 olabilir")
+            config = replace(config, risk_per_trade=args.risk_per_trade)
     except ValueError as error:
         parser.error(str(error))
     bot = PaperTradingBot(config=config, db_file=args.db)
@@ -630,10 +715,10 @@ def main() -> None:
                 bot.ledger.save_bot_health(
                     BotHealth(
                         updated_at=pd.Timestamp.now(tz="UTC"), status="ERROR", engine="CLOSED_BAR_PAPER",
-                        strategy_version=config.strategy_version, connection_status="ERROR", detail=str(error),
+                        strategy_version=config.strategy_version, connection_status="ERROR", detail="paper_cycle_failed",
                     )
                 )
-                logging.exception("Tek paper cycle başarısız; yeni işlem açılmadı.")
+                logging.error("Tek paper cycle başarısız; yeni işlem açılmadı. hata_turu=%s", type(error).__name__)
                 raise
         return
 
@@ -659,21 +744,27 @@ def main() -> None:
         while not stop_requested and (deadline is None or datetime.now(timezone.utc) < deadline):
             try:
                 last_state = bot.run_cycle()
+                bot.ledger.resolve_notification_incident("paper_cycle_failure")
             except Exception as error:
                 bot.ledger.save_bot_health(
                     BotHealth(
                         updated_at=pd.Timestamp.now(tz="UTC"), status="ERROR", engine="CLOSED_BAR_PAPER",
-                        strategy_version=config.strategy_version, connection_status="ERROR", detail=str(error),
+                        strategy_version=config.strategy_version, connection_status="ERROR", detail="paper_cycle_failed",
                     )
                 )
                 try:
+                    incident_key = bot.ledger.notification_incident_event_key(
+                        "paper_cycle_failure", datetime.now(timezone.utc)
+                    )
                     bot.notifier.send(
-                        f"cycle-error:{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H')}",
-                        f"Alpheon paper cycle başarısız: {type(error).__name__}: {error}",
+                        incident_key,
+                        "Alpheon piyasa verisini veya paper işlem çevrimini doğrulayamadı. "
+                        "Yeni girişler güvenli biçimde durduruldu; Sistem Sağlığı ekranını kontrol edin.",
+                        "data_connection_issue",
                     )
                 except Exception:
-                    logging.exception("Telegram hata bildirimi gönderilemedi")
-                logging.exception("Paper cycle başarısız; yeni işlem açılmadı.")
+                    logging.error("Telegram hata bildirimi kuyruğa alınamadı; hata_turu=%s", sys.exc_info()[0].__name__)
+                logging.error("Paper cycle başarısız; yeni işlem açılmadı. hata_turu=%s", type(error).__name__)
             if deadline is not None and datetime.now(timezone.utc) >= deadline:
                 break
             seconds, target = seconds_until_next_candle(config.timeframe)

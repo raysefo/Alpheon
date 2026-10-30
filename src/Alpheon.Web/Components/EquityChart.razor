@@ -1,0 +1,62 @@
+@using System.Globalization
+
+@if (Points.Count < 2)
+{
+    <div class="chart-empty"><strong>Portföy eğrisi henüz oluşmadı.</strong><span>En az iki maliyet sonrası işlem kaydı olduğunda grafik görünür.</span></div>
+}
+else
+{
+    <div class="evidence-chart">
+        <svg viewBox="0 0 1000 300" role="img" aria-label="Portföy değeri ve gerileme zaman grafiği" preserveAspectRatio="none">
+            <defs>
+                <linearGradient id="equity-fill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="currentColor" stop-opacity=".22" />
+                    <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+                </linearGradient>
+            </defs>
+            @for (var grid = 0; grid <= 4; grid++)
+            {
+                var y = 18 + grid * 48;
+                <line class="chart-grid" x1="38" y1="@y" x2="982" y2="@y" />
+            }
+            <path class="equity-area" d="@AreaPath" />
+            <polyline class="equity-line" points="@EquityPoints" />
+            <polyline class="drawdown-line" points="@DrawdownPoints" />
+            <text class="chart-label" x="40" y="16">@Maximum.ToString("N2", CultureInfo.GetCultureInfo("tr-TR")) @Asset</text>
+            <text class="chart-label" x="40" y="252">Gerileme</text>
+            <text class="chart-label chart-label--right" x="980" y="284">Azami %@((MaximumDrawdown * 100m).ToString("N2", CultureInfo.GetCultureInfo("tr-TR")))</text>
+        </svg>
+        <div class="chart-legend"><span><i class="legend-equity"></i>Portföy değeri</span><span><i class="legend-drawdown"></i>Gerileme</span><span>@Points.Count veri noktası</span></div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<EquityPointDto> Points { get; set; } = [];
+    [Parameter] public string Asset { get; set; } = "—";
+
+    private IReadOnlyList<EquityPointDto> Ordered => Points.OrderBy(x => x.Timestamp).ToArray();
+    private decimal Minimum => Ordered.Min(x => x.Equity);
+    private decimal Maximum => Ordered.Max(x => x.Equity);
+    private decimal Span => Math.Max(0.00000001m, Maximum - Minimum);
+    private string EquityPoints => string.Join(' ', Ordered.Select((point, index) => $"{Coordinate(X(index))},{Coordinate(Y(point.Equity))}"));
+    private string AreaPath => $"M {Coordinate(X(0))} 242 L {EquityPoints.Replace(" ", " L", StringComparison.Ordinal)} L {Coordinate(X(Ordered.Count - 1))} 242 Z";
+
+    private IReadOnlyList<decimal> Drawdowns
+    {
+        get
+        {
+            var peak = Ordered[0].Equity;
+            return Ordered.Select(point =>
+            {
+                peak = Math.Max(peak, point.Equity);
+                return peak <= 0 ? 0 : Math.Max(0, (peak - point.Equity) / peak);
+            }).ToArray();
+        }
+    }
+
+    private decimal MaximumDrawdown => Math.Max(0.00000001m, Drawdowns.Max());
+    private string DrawdownPoints => string.Join(' ', Drawdowns.Select((value, index) => $"{Coordinate(X(index))},{Coordinate(250 + 34 * (double)(value / MaximumDrawdown))}"));
+    private static string Coordinate(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+    private double X(int index) => 40 + index * 940d / Math.Max(1, Ordered.Count - 1);
+    private double Y(decimal value) => 224 - 190 * (double)((value - Minimum) / Span);
+}

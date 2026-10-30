@@ -1,0 +1,188 @@
+@page "/uygulama/faaliyetler"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject IAuditTrailService AuditTrail
+@inject ILogger<Activity> Logger
+
+<PageTitle>Alpheon — Faaliyet geçmişi</PageTitle>
+
+<section aria-labelledby="activity-title">
+    <div class="workspace-head">
+        <div><h1 id="activity-title">Faaliyetler</h1><p>Kim, ne zaman, hangi değişikliği yaptı? Strateji, test, ekip ve bağlantı geçmişini buradan gör.</p></div>
+        <button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">Yenile</button>
+    </div>
+
+    <article class="surface activity-surface">
+        <div class="surface-head"><div><h2>Faaliyetler</h2><p>Yalnız aktif çalışma alanınız · en yeni önce</p></div><span class="badge">@activityPage.TotalCount kayıt</span></div>
+        <div class="activity-tools">
+            <label for="activity-result">Sonuç</label>
+            <select id="activity-result" value="@selectedResult" @onchange="ResultChangedAsync" disabled="@loading">
+                <option value="">Tüm sonuçlar</option>
+                <option value="Succeeded">Tamamlandı</option>
+                <option value="Pending">Bekliyor</option>
+                <option value="Attention">İnceleme gerekli</option>
+                <option value="Blocked">Engellendi</option>
+                <option value="Rejected">Reddedildi</option>
+                <option value="Failed">Başarısız</option>
+            </select>
+        </div>
+        @if (loading)
+        {
+            <div class="empty-state"><strong>Faaliyetler yükleniyor</strong>Çalışma alanının faaliyet geçmişi yükleniyor.</div>
+        }
+        else if (error is not null)
+        {
+            <div class="error-banner" role="alert">@error</div>
+        }
+        else if (activityPage.Items.Count == 0)
+        {
+            <div class="empty-state"><div><strong>@(selectedResult.Length > 0 ? "Bu sonuç için kayıt yok" : "Henüz faaliyet yok")</strong><p>@(selectedResult.Length > 0 ? "Diğer değişiklikleri görmek için tüm sonuçları göster." : "Strateji, ekip veya bağlantılarda yapılan değişiklikler burada görünür.")</p>@if (selectedResult.Length > 0) { <button class="button button--ghost" type="button" @onclick="ClearFilterAsync">Tüm sonuçları göster</button> }</div></div>
+        }
+        else
+        {
+            <div class="activity-list">
+                @foreach (var entry in activityPage.Items)
+                {
+                    <div class="activity-row">
+                        <span class="activity-dot" aria-hidden="true"></span>
+                        <div><strong>@ActionLabel(entry.Action)</strong><span>@entry.ActorLabel · @SubjectLabel(entry.Subject) · @ResultLabel(entry.ResultCode)</span><details class="activity-reference"><summary>Destek kodu</summary><small>@entry.CorrelationId</small></details></div>
+                        <time datetime="@entry.CreatedAt.ToString("O")">@entry.CreatedAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm")</time>
+                    </div>
+                }
+            </div>
+            <nav class="activity-pagination" aria-label="Faaliyet sayfaları">
+                <button class="button button--ghost" type="button" @onclick="PreviousAsync" disabled="@(!activityPage.HasPrevious || loading)">Önceki</button>
+                <span>Sayfa @activityPage.Page / @activityPage.TotalPages</span>
+                <button class="button button--ghost" type="button" @onclick="NextAsync" disabled="@(!activityPage.HasNext || loading)">Sonraki</button>
+            </nav>
+        }
+    </article>
+</section>
+
+@code {
+    private AuditTrailPage activityPage = new([], 0, 1, 25);
+    private string selectedResult = string.Empty;
+    private bool loading = true;
+    private string? error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true; error = null;
+        try
+        {
+            var context = await WorkspaceContext.RequireAsync();
+            AuditResultFilter? result = Enum.TryParse<AuditResultFilter>(selectedResult, out var parsed) ? parsed : null;
+            activityPage = await AuditTrail.GetPageAsync(
+                context.WorkspaceId,
+                context.UserId,
+                new AuditTrailPageRequest(activityPage.Page, 25, result));
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Faaliyet geçmişi yüklenemedi.");
+            error = "Faaliyet geçmişi şu anda yüklenemedi. Lütfen yeniden deneyin.";
+        }
+        finally { loading = false; }
+    }
+
+    private async Task ResultChangedAsync(ChangeEventArgs args)
+    {
+        selectedResult = args.Value?.ToString() ?? string.Empty;
+        activityPage = activityPage with { Page = 1 };
+        await LoadAsync();
+    }
+    private Task ClearFilterAsync() => ResultChangedAsync(new ChangeEventArgs { Value = "" });
+
+    private async Task PreviousAsync()
+    {
+        if (!activityPage.HasPrevious) return;
+        activityPage = activityPage with { Page = activityPage.Page - 1 };
+        await LoadAsync();
+    }
+
+    private async Task NextAsync()
+    {
+        if (!activityPage.HasNext) return;
+        activityPage = activityPage with { Page = activityPage.Page + 1 };
+        await LoadAsync();
+    }
+
+    private static string ActionLabel(string action) => action switch
+    {
+        "strategy.created" => "Strateji oluşturuldu",
+        "strategy.version.created" => "Yeni strateji sürümü oluşturuldu",
+        "backtest.queued" => "Geçmiş veri testi sıraya alındı",
+        "backtest.comparison.queued" => "Karşılaştırmalı geçmiş veri testi sıraya alındı",
+        "backtest.started" => "Geçmiş veri testi başladı",
+        "backtest.succeeded" => "Geçmiş veri testi tamamlandı",
+        "backtest.failed" => "Geçmiş veri testi tamamlanamadı",
+        "deployment.created" => "Sanal deneme oluşturuldu",
+        "workspace.emergency-stop" => "Acil durdurma çalıştırıldı",
+        "instrument-snapshot.created" => "Seçilen işlem çiftlerinin bilgileri kaydedildi",
+        "exchange.testnet.connected" => "Testnet borsa bağlantısı eklendi",
+        "exchange.testnet.validated" => "Testnet borsa bağlantısı doğrulandı",
+        "exchange.testnet.revoked" => "Testnet borsa bağlantısı kaldırıldı",
+        "deployment.testnet.started" => "Borsa test denemesi başlatıldı",
+        "deployment.testnet.blocked" => "Borsa test denemesinin başlatılması engellendi",
+        "testnet.order.filled" => "Testnet emri doldu",
+        "testnet.order.acknowledged" => "Testnet emri borsa tarafından kabul edildi",
+        "testnet.order.rejected" => "Testnet emri reddedildi",
+        "testnet.order.reconciliation_required" => "Testnet emri için mutabakat gerekiyor",
+        "testnet.reconciliation.difference" => "Paper–testnet mutabakat farkı bulundu",
+        "testnet.reconciliation.resolved" => "Testnet emir farkı borsadan doğrulandı",
+        "testnet.reconciliation.resumed" => "Testnet motoru mutabakat sonrası devam ettirildi",
+        "testnet.reconciliation.residual_close_queued" => "Kısmi gerçekleşme için testnet kapatma emri hazırlandı",
+        "testnet.reconciliation.residual_close_filled" => "Testnet kapatma emri gerçekleşti",
+        "testnet.reconciliation.residual_close_resolved" => "Testnet kapatma emri borsadan doğrulandı",
+        "testnet.account-baseline.captured" => "Testnet başlangıç bakiyesi doğrulandı",
+        "testnet.account-reconciliation.difference" => "Testnet hesap bakiyesi farkı bulundu",
+        "testnet.account-reconciliation.failed" => "Testnet hesap bakiyesi doğrulanamadı",
+        "testnet.account.submission_blocked" => "Geçersiz hesap kanıtı nedeniyle emir durduruldu",
+        "telegram.link-intent.created" => "Telegram eşleştirmesi başlatıldı",
+        "telegram.connection.pending" => "Telegram hesabı doğrulama bekliyor",
+        "telegram.connection.confirmed" => "Telegram bağlantısı onaylandı",
+        "telegram.test.queued" => "Telegram test mesajı kuyruğa alındı",
+        "telegram.connection.revoked" => "Telegram bağlantısı kaldırıldı",
+        "team.invitation.created" => "Ekip daveti oluşturuldu",
+        "team.invitation.accepted" => "Ekip daveti kabul edildi",
+        "team.member.role-changed" => "Ekip rolü değiştirildi",
+        "team.member.removed" => "Ekip üyesi kaldırıldı",
+        "team.invitation.cancelled" => "Ekip daveti iptal edildi",
+        "preview.opened" => "Örnek çalışma alanı açıldı",
+        _ => action.Replace('.', ' ')
+    };
+
+    private static string SubjectLabel(string subject)
+    {
+        var separator = subject.IndexOf(':');
+        var kind = separator < 0 ? subject : subject[..separator];
+        return kind switch
+        {
+            "strategy" => "Strateji",
+            "backtest" => "Geçmiş veri testi",
+            "deployment" => "Deneme",
+            "workspace" => "Çalışma alanı",
+            "workspace-api-token" => "Rapor erişim anahtarı",
+            "exchange-connection" => "Borsa bağlantısı",
+            "telegram-connection" => "Telegram bağlantısı",
+            "team-invitation" => "Ekip daveti",
+            "membership" => "Ekip üyeliği",
+            "instrument-snapshot" => "İşlem çiftleri",
+            _ => kind.Replace('-', ' ')
+        };
+    }
+    private static string ResultLabel(string result) => result.ToUpperInvariant() switch
+    {
+        "SUCCEEDED" => "Tamamlandı",
+        "BLOCKED" => "Engellendi",
+        "REJECTED" => "Reddedildi",
+        "ATTENTION" => "İnceleme gerekli",
+        "PENDING" => "Bekliyor",
+        "FAILED" => "Başarısız",
+        _ => result
+    };
+}

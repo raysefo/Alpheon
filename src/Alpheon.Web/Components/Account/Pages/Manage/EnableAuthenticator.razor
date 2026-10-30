@@ -1,4 +1,4 @@
-﻿@page "/Account/Manage/EnableAuthenticator"
+@page "/Account/Manage/EnableAuthenticator"
 
 @using System.ComponentModel.DataAnnotations
 @using System.Globalization
@@ -12,7 +12,7 @@
 @inject IdentityRedirectManager RedirectManager
 @inject ILogger<EnableAuthenticator> Logger
 
-<PageTitle>Configure authenticator app</PageTitle>
+<PageTitle>Doğrulama uygulamasını yapılandır</PageTitle>
 
 @if (recoveryCodes is not null)
 {
@@ -21,41 +21,40 @@
 else
 {
     <StatusMessage Message="@message" />
-    <h3>Configure authenticator app</h3>
+    <h2>Doğrulama uygulamasını yapılandır</h2>
     <div>
-        <p>To use an authenticator app go through the following steps:</p>
+        <p>Doğrulama uygulamasını bağlamak için aşağıdaki adımları tamamlayın:</p>
         <ol class="list">
             <li>
                 <p>
-                    Download a two-factor authenticator app like Microsoft Authenticator for
-                    <a href="https://go.microsoft.com/fwlink/?Linkid=825072">Android</a> and
-                    <a href="https://go.microsoft.com/fwlink/?Linkid=825073">iOS</a> or
-                    Google Authenticator for
-                    <a href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2&amp;hl=en">Android</a> and
-                    <a href="https://itunes.apple.com/us/app/google-authenticator/id388497605?mt=8">iOS</a>.
+                    Microsoft Authenticator uygulamasını
+                    <a href="https://go.microsoft.com/fwlink/?Linkid=825072">Android</a> veya
+                    <a href="https://go.microsoft.com/fwlink/?Linkid=825073">iOS</a> için indirin;
+                    veya Google Authenticator uygulamasını
+                    <a href="https://play.google.com/store/apps/details?id=com.google.android.apps.authenticator2&amp;hl=tr">Android</a> veya
+                    <a href="https://itunes.apple.com/us/app/google-authenticator/id388497605?mt=8">iOS</a> için kullanın.
                 </p>
             </li>
             <li>
-                <p>Scan the QR Code or enter this key <kbd>@sharedKey</kbd> into your two factor authenticator app. Spaces and casing do not matter.</p>
-                <div class="alert alert-info">Learn how to <a href="https://go.microsoft.com/fwlink/?Linkid=852423">enable QR code generation</a>.</div>
+                <p>Doğrulama uygulamasında yeni hesap ekleyin ve şu kurulum anahtarını girin: <kbd>@sharedKey</kbd>. Boşluklar ve harf büyüklüğü önemli değildir.</p>
+                <div class="alert alert-info">Hesap adı <strong>Alpheon</strong> olarak görünecektir. Bu anahtarı kimseyle paylaşmayın.</div>
                 <div></div>
                 <div data-url="@authenticatorUri"></div>
             </li>
             <li>
                 <p>
-                    Once you have scanned the QR code or input the key above, your two factor authentication app will provide you
-                    with a unique code. Enter the code in the confirmation box below.
+                    Uygulamanın ürettiği altı haneli tek kullanımlık kodu aşağıdaki alana girin.
                 </p>
                 <div class="row">
                     <div class="col-xl-6">
                         <EditForm Model="Input" FormName="send-code" OnValidSubmit="OnValidSubmitAsync" method="post">
                             <DataAnnotationsValidator />
-                            <div class="form-floating mb-3">
-                                <InputText @bind-Value="Input.Code" id="Input.Code" class="form-control" autocomplete="off" placeholder="Enter the code" />
-                                <label for="Input.Code" class="control-label form-label">Verification Code</label>
+                            <div class="field">
+                                <label for="Input.Code" class="control-label form-label">Doğrulama kodu</label>
+                                <InputText @bind-Value="Input.Code" id="Input.Code" class="form-control" inputmode="numeric" autocomplete="one-time-code" placeholder="Doğrulama kodu" />
                                 <ValidationMessage For="() => Input.Code" class="text-danger" />
                             </div>
-                            <button type="submit" class="w-100 btn btn-lg btn-primary">Verify</button>
+                            <button type="submit" class="button">Doğrula ve etkinleştir</button>
                             <ValidationSummary class="text-danger" role="alert" />
                         </EditForm>
                     </div>
@@ -110,7 +109,7 @@ else
 
         if (!is2faTokenValid)
         {
-            message = "Error: Verification code is invalid.";
+            message = "Hata: Doğrulama kodu geçersiz veya süresi dolmuş.";
             return;
         }
 
@@ -118,7 +117,7 @@ else
         var userId = await UserManager.GetUserIdAsync(user);
         Logger.LogInformation("User with ID '{UserId}' has enabled 2FA with an authenticator app.", userId);
 
-        message = "Your authenticator app has been verified.";
+        message = "Doğrulama uygulamanız başarıyla bağlandı.";
 
         if (await UserManager.CountRecoveryCodesAsync(user) == 0)
         {
@@ -168,7 +167,7 @@ else
         return string.Format(
             CultureInfo.InvariantCulture,
             AuthenticatorUriFormat,
-            UrlEncoder.Encode("Microsoft.AspNetCore.Identity.UI"),
+            UrlEncoder.Encode("Alpheon"),
             UrlEncoder.Encode(email),
             unformattedKey);
     }
@@ -176,9 +175,9 @@ else
     private sealed class InputModel
     {
         [Required]
-        [StringLength(7, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
+        [StringLength(7, ErrorMessage = "{0} en az {2}, en fazla {1} karakter olmalıdır.", MinimumLength = 6)]
         [DataType(DataType.Text)]
-        [Display(Name = "Verification Code")]
+        [Display(Name = "Doğrulama kodu")]
         public string Code { get; set; } = "";
     }
 }

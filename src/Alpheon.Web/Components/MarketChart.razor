@@ -1,0 +1,194 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+
+<div class="market-chart" @ref="host">
+    @if (loadError)
+    {
+        <div class="market-empty" role="alert"><strong>Grafik yüklenemedi.</strong><button type="button" @onclick="Retry">Yeniden dene</button></div>
+    }
+    else
+    {
+        <div class="market-loading" role="status">Grafik hazırlanıyor…</div>
+    }
+    <div @ref="chartHost" class="market-chart-client"></div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Symbol { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public IReadOnlyList<CandleDto> Candles { get; set; } = [];
+    [Parameter] public IReadOnlyList<TradeDto> Trades { get; set; } = [];
+    [Parameter] public IReadOnlyList<PositionDto> Positions { get; set; } = [];
+    [Parameter] public string Asset { get; set; } = string.Empty;
+    [Parameter] public string BenchmarkSymbol { get; set; } = string.Empty;
+    [Parameter] public IReadOnlyList<CandleDto> BenchmarkCandles { get; set; } = [];
+    [Parameter] public DateTimeOffset? FocusTimestamp { get; set; }
+    [Parameter] public System.Text.Json.JsonElement? StrategyRun { get; set; }
+    [Parameter] public IReadOnlyList<MarketFlowBar> Flow { get; set; } = [];
+    [Parameter] public int InitialTimeframeSeconds { get; set; } = 5;
+    [Parameter] public string ChartSlot { get; set; } = "primary";
+    [Parameter] public string DrawingContext { get; set; } = "market";
+    [Parameter] public decimal TickSize { get; set; } = .01m;
+    [Parameter] public bool EvidenceDiagnostics { get; set; }
+    [Parameter] public bool LiveUpdates { get; set; }
+    [Parameter] public DateTimeOffset? PriceObservedAt { get; set; }
+    [Parameter] public MarketDepthData? Depth { get; set; }
+    [Parameter] public string? SynchronizationGroup { get; set; }
+    [Parameter] public bool PersistentAlertsEnabled { get; set; }
+    [Parameter] public PriceAlertChart? PersistentAlerts { get; set; }
+    [Parameter] public Func<ChartPriceAlertRequest, Task<ChartPriceAlertResult>>? CreatePriceAlert { get; set; }
+    [Parameter] public Func<ChartPriceAlertUpdateRequest, Task<ChartPriceAlertResult>>? UpdatePriceAlert { get; set; }
+    [Parameter] public Func<Guid, Task<ChartPriceAlertResult>>? CancelPriceAlert { get; set; }
+
+    private ElementReference host, chartHost;
+    private IJSObjectReference? module, chart;
+    private object? lastInput;
+    private bool pending = true, disposed, loadError;
+    private int loadAttempt;
+    private string? drawingOwner;
+    private bool drawingOwnerResolved;
+    private string? depthContext;
+    private long lastDepthSent;
+    private DotNetObjectReference<MarketChart>? callback;
+    private bool alertBusy;
+    private string? DrawingScope => drawingOwner is null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{drawingOwner}\0{DrawingContext}")));
+
+    protected override void OnParametersSet()
+    {
+        // Pointer movement and Replay stay in the browser; only changed engine snapshots cross interop.
+        var input = (Symbol, Candles, Trades, Positions, Asset, BenchmarkSymbol, BenchmarkCandles, FocusTimestamp, StrategyRun, Flow, DrawingContext, ChartSlot, InitialTimeframeSeconds, TickSize, EvidenceDiagnostics, SynchronizationGroup, LiveUpdates, PriceObservedAt, Depth, PersistentAlertsEnabled, PersistentAlerts, BookmarksEnabled, BookmarksReady, BookmarkRecordingId, Bookmarks);
+        if (!input.Equals(lastInput)) { lastInput = input; pending = true; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!pending || disposed || loadError) return;
+        pending = false;
+        try
+        {
+            if (!drawingOwnerResolved)
+            {
+                drawingOwnerResolved = true;
+                try
+                {
+                    var owner = await WorkspaceContext.RequireAsync();
+                    drawingOwner = $"{owner.WorkspaceId:N}\0{owner.UserId}";
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException) { }
+            }
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", $"./Components/MarketChart.razor.js?retry={loadAttempt}");
+            if (disposed) return;
+            var nextDepthContext = $"{Symbol}\0{DrawingContext}";
+            var latestDepth = Depth?.Frames.LastOrDefault()?.ObservedAt.ToUnixTimeMilliseconds() ?? 0;
+            var resetDepth = depthContext != nextDepthContext || latestDepth < lastDepthSent;
+            var depthFrames = (Depth?.Frames ?? []).Where(f => resetDepth || f.ObservedAt.ToUnixTimeMilliseconds() > lastDepthSent)
+                .Select(f => new { id = f.UpdateId, time = f.SourceTime.ToUnixTimeMilliseconds(), at = f.ObservedAt.ToUnixTimeMilliseconds(), f.Bids, f.Asks, f.Discontinuous }).ToArray();
+            var bookmarkState = Bookmarks is not null && Bookmarks.RecordingId == BookmarkRecordingId ? Bookmarks : null;
+            var data = new
+            {
+                Symbol, Asset, BenchmarkSymbol, StrategyRun, ChartSlot, InitialTimeframeSeconds, TickSize, Diagnostics = EvidenceDiagnostics,
+                LiveUpdates, PriceObservedAt = PriceObservedAt?.ToUnixTimeMilliseconds(),
+                Bookmarks = new
+                {
+                    Enabled = BookmarksEnabled && DrawingScope is not null,
+                    Ready = BookmarksReady,
+                    RecordingId = BookmarkRecordingId,
+                    Loaded = bookmarkState is not null,
+                    Revision = bookmarkState?.Revision,
+                    Items = bookmarkState?.Items ?? []
+                },
+                PersistentAlerts = new
+                {
+                    Enabled = PersistentAlertsEnabled,
+                    CanCreate = PersistentAlertsEnabled && PersistentAlerts?.Symbol == Symbol && PersistentAlerts.CanCreate && CreatePriceAlert is not null,
+                    CanEdit = PersistentAlertsEnabled && PersistentAlerts?.Symbol == Symbol && PersistentAlerts.CanCreate && UpdatePriceAlert is not null,
+                    CanSendTelegram = PersistentAlerts?.Symbol == Symbol && PersistentAlerts.CanSendTelegram,
+                    TelegramHint = PersistentAlerts?.TelegramHint ?? "Alarm bilgileri yükleniyor.",
+                    Items = (PersistentAlerts?.Symbol == Symbol ? PersistentAlerts.ActiveAlerts : []).Select(x => new
+                    { x.Id, Price = x.Price.ToString("0.########", System.Globalization.CultureInfo.InvariantCulture), x.Direction, x.TelegramRequested,
+                        Revision = x.Revision.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }).ToArray()
+                },
+                DepthState = Depth?.State ?? "unavailable", DepthGaps = Depth?.Gaps ?? 0, DepthIntervalMs=Depth?.IntervalMilliseconds ?? 3000, DepthReset = resetDepth, DepthFrames = depthFrames,
+                SyncGroup = drawingOwner is null || string.IsNullOrEmpty(SynchronizationGroup) ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{drawingOwner}\0chart-sync\0{SynchronizationGroup}"))),
+                DrawingScope,
+                LayoutScope = drawingOwner is null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{drawingOwner}\0terminal-layout"))),
+                FlowChart = DrawingContext.StartsWith("flow:", StringComparison.Ordinal),
+                Flow = Flow.Select(x => new { time = x.Timestamp.ToUnixTimeSeconds(), x.BuyQuote, x.SellQuote, x.Partial, x.Levels, x.Discontinuous }).ToArray(),
+                Candles = Candles.Where(x => x.Symbol == Symbol).Select(x => new { time = x.Timestamp.ToUnixTimeSeconds(), x.Open, x.High, x.Low, x.Close, x.Volume }).ToArray(),
+                Trades = Trades.Where(x => x.Symbol == Symbol).Select(x => new { time = x.Timestamp.ToUnixTimeSeconds(), x.Action, x.Direction, x.Price, x.NetPnl }).ToArray(),
+                Positions = Positions.Where(x => x.Symbol == Symbol).Select(x => new { x.EntryPrice, x.CurrentStop, x.Tp1Price, x.Tp1Hit, x.Direction }).ToArray(),
+                Benchmark = BenchmarkCandles.Where(x => x.Symbol == BenchmarkSymbol).Select(x => new { time = x.Timestamp.ToUnixTimeSeconds(), x.Close }).ToArray(),
+                FocusTime = FocusTimestamp?.ToUnixTimeSeconds()
+            };
+            if (chart is null)
+            {
+                callback ??= DotNetObjectReference.Create(this);
+                var created = await module.InvokeAsync<IJSObjectReference>("create", chartHost, data, callback);
+                if (disposed) { await created.InvokeVoidAsync("dispose"); await created.DisposeAsync(); return; }
+                chart = created;
+            }
+            else await chart.InvokeVoidAsync("update", data);
+            depthContext = nextDepthContext; lastDepthSent = latestDepth;
+            // JS owns only chartHost's descendants; Blazor owns loading/error state.
+            await module.InvokeVoidAsync("ready", host);
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { if (!disposed) { loadError = true; await InvokeAsync(StateHasChanged); } }
+    }
+
+    private void Retry() { loadAttempt++; loadError = false; pending = true; }
+
+    [JSInvokable]
+    public async Task<ChartPriceAlertResult> SaveChartPriceAlert(string scope, string symbol, string price, int direction, bool telegram)
+    {
+        if (disposed || alertBusy || !PersistentAlertsEnabled || scope != DrawingScope || symbol != Symbol || CreatePriceAlert is null)
+            return new(false, "Grafik değişti veya işlem kullanılamıyor. Seviyeyi yeniden seçin.");
+        if (!decimal.TryParse(price, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var value) ||
+            value is <= 0 or > 1_000_000_000_000m || value != decimal.Round(value, 8) || !Enum.IsDefined((PriceAlertDirection)direction))
+            return new(false, "Geçerli bir fiyat ve yön seçin.");
+        alertBusy = true;
+        try { return await CreatePriceAlert(new(symbol, value, (PriceAlertDirection)direction, telegram)); }
+        finally { alertBusy = false; }
+    }
+
+    [JSInvokable]
+    public async Task<ChartPriceAlertResult> UpdateChartPriceAlert(string scope, string symbol, string id, string revision, string price, int direction, bool telegram)
+    {
+        if (disposed || alertBusy || !PersistentAlertsEnabled || scope != DrawingScope || symbol != Symbol || UpdatePriceAlert is null)
+            return new(false, "Grafik değişti veya işlem kullanılamıyor. Alarmı yeniden seçin.", Stale: true);
+        if (!Guid.TryParse(id, out var alertId) || !DateTimeOffset.TryParseExact(revision, "O", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var version) ||
+            PersistentAlerts?.ActiveAlerts.Any(x => x.Id == alertId && x.Revision == version) != true)
+            return new(false, "Alarm değişti, tetiklendi veya iptal edildi. Güncel alarmı yeniden açın.", Stale: true);
+        if (!decimal.TryParse(price, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var value) ||
+            value is <= 0 or > 1_000_000_000_000m || value != decimal.Round(value, 8) || !Enum.IsDefined((PriceAlertDirection)direction))
+            return new(false, "Geçerli bir fiyat ve yön seçin.");
+        alertBusy = true;
+        try { return await UpdatePriceAlert(new(alertId, version, symbol, value, (PriceAlertDirection)direction, telegram)); }
+        finally { alertBusy = false; }
+    }
+
+    [JSInvokable]
+    public async Task<ChartPriceAlertResult> CancelChartPriceAlert(string scope, string symbol, string id)
+    {
+        if (disposed || alertBusy || !PersistentAlertsEnabled || scope != DrawingScope || symbol != Symbol || CancelPriceAlert is null ||
+            !Guid.TryParse(id, out var guid) || PersistentAlerts?.ActiveAlerts.Any(x => x.Id == guid) != true)
+            return new(false, "Alarm durumu değişti. Güncel listeyi kontrol edin.");
+        alertBusy = true;
+        try { return await CancelPriceAlert(guid); }
+        finally { alertBusy = false; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        try
+        {
+            if (chart is not null) { await chart.InvokeVoidAsync("dispose"); await chart.DisposeAsync(); }
+            if (module is not null) await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+        finally { callback?.Dispose(); }
+    }
+}
+

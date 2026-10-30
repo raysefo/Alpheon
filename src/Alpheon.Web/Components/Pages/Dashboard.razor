@@ -1,25 +1,219 @@
 @page "/uygulama"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
 @inject IEngineClient Engine
 
-<PageTitle>Alpheon — Kontrol merkezi</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Kontrol merkezi</p><h1>Paper portföyü ve bot sağlığı.</h1><p>Son kapanmış veriden sağlık, risk, sinyal akışı ve açık pozisyonları izle.</p></div><div class="workspace-actions"><button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">Veriyi yenile</button><a class="button" href="/uygulama/strateji">Stratejiyi incele</a></div></div>
-@if (loading) { <div class="page-loading"><span>Paper motoru okunuyor…</span></div> }
-else {
-    <div class="metric-rail"><div class="metric-cell"><span class="metric-label">Bot durumu</span><strong class="metric-value @(healthy ? "positive" : "negative")">@(health?.Heartbeat?.Status ?? "Çevrimdışı")</strong><span class="metric-delta">@Formatters.DateTime(health?.Heartbeat?.UpdatedAt)</span></div><div class="metric-cell"><span class="metric-label">Equity</span><strong class="metric-value tabular">@Formatters.Money(health?.Wallet?.Equity ?? 0)</strong><span class="metric-delta">Başlangıç @Formatters.Money(health?.Wallet?.InitialCapital ?? 0)</span></div><div class="metric-cell"><span class="metric-label">Net PnL</span><strong class="metric-value tabular @((performance?.NetPnl ?? 0) >= 0 ? "positive" : "negative")">@Formatters.Money(performance?.NetPnl ?? 0)</strong><span class="metric-delta">@((performance?.Trades ?? 0)) kapanmış kayıt</span></div><div class="metric-cell"><span class="metric-label">Drawdown</span><strong class="metric-value tabular warning">@Formatters.Percent(health?.Wallet?.Drawdown ?? 0)</strong><span class="metric-delta">Azami sınır %10</span></div></div>
-    @if (health is null) { <div class="error-banner">Python paper motoruna ulaşılamadı. Dahili API anahtarını ve worker durumunu kontrol edin.</div> }
-    <div class="workspace-grid workspace-grid--dashboard"><article class="surface surface--chart"><div class="surface-head"><div><h2>Maliyet sonrası akış</h2><p>Son kapanmış işlemler</p></div><span class="badge">@trades.Count kayıt</span></div>@if(trades.Count == 0){<div class="empty-state"><div><strong>Henüz kapanmış işlem yok.</strong>Bot fırsat bulduğunda equity akışı burada oluşacak.</div></div>}else{<div class="timeline">@foreach(var trade in trades.Take(8)){<div class="timeline-item"><span class="timeline-dot"></span><div><h3>@trade.Symbol · @trade.Action</h3><p>@Formatters.DateTime(trade.Timestamp) · <span class="@(trade.NetPnl >= 0 ? "positive" : "negative")">@Formatters.Money(trade.NetPnl)</span></p></div></div>}</div>}</article>
-        <article class="surface"><div class="surface-head"><div><h2>Sinyal hunisi</h2><p>En sık kalan kapılar</p></div></div><div class="funnel">@foreach(var item in funnel.Take(6)){<div class="funnel-row"><span class="funnel-row__label" title="@item.Key">@item.Key</span><span class="funnel-row__bar"><span style="width:@BarWidth(item.Value)%"></span></span><span class="funnel-row__value">@item.Value</span></div>}@if(funnel.Count==0){<div class="empty-state"><div><strong>Değerlendirme yok.</strong>Yeni 1H kapanışı bekleniyor.</div></div>}</div></article>
-        <article class="surface"><div class="surface-head"><div><h2>Güncel coin evreni</h2><p>@Formatters.DateTime(universe?.AsOf)</p></div><a href="/uygulama/coin-evreni">Tümü</a></div><div class="coin-flow">@foreach(var symbol in universe?.Symbols.Take(12) ?? []){<span class="coin">@symbol</span>}@if(universe?.Symbols.Count is null or 0){<span class="muted">Snapshot bulunamadı.</span>}</div></article>
-        <article class="surface surface--wide"><div class="surface-head"><div><h2>Açık pozisyonlar</h2><p>Stop, miktar ve yön görünümü</p></div><span class="badge">@positions.Count / 2</span></div>@if(positions.Count==0){<div class="empty-state"><div><strong>Açık pozisyon yok.</strong>Bu durum tek başına hata değildir; sinyal reddi nedenlerini huniden inceleyin.</div></div>}else{<div class="table-scroll"><table class="data-table"><thead><tr><th>Coin</th><th>Yön</th><th>Giriş</th><th>Stop</th><th>Miktar</th></tr></thead><tbody>@foreach(var p in positions){<tr><td><strong>@p.Symbol</strong></td><td>@p.Direction</td><td>@Formatters.Number(p.EntryPrice,6)</td><td>@Formatters.Number(p.CurrentStop,6)</td><td>@Formatters.Number(p.RemainingQuantity,6)</td></tr>}</tbody></table></div>}</article></div>
+<PageTitle>Alpheon — Genel bakış</PageTitle>
+
+<div class="workspace-head">
+    <div>
+        <h1>Genel bakış</h1>
+        <p>Sanal denemenin bakiyesini, kazanç ve kayıplarını, açık işlemlerini takip et.</p>
+    </div>
+    <div class="workspace-actions">
+        <button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">Veriyi yenile</button>
+        @if (health is not null) { <a class="button" href="/uygulama/strateji">Strateji oluştur</a> }
+    </div>
+</div>
+
+@if (loading && !hasLoaded)
+{
+    <div class="page-loading"><span>Sanal deneme okunuyor…</span></div>
+}
+else
+{
+    @if (health is null)
+    {
+        <div class="next-step"><div><h2>Denemeye buradan başlayabilirsin.</h2><p>Henüz çalışan bir sanal denemeye ulaşılamadı. Önce bir strateji hazırla ve geçmiş verilerle test et. Daha önce başlattıysan sanal deneme sayfasından durumunu kontrol et.</p></div><a class="button" href="/uygulama/strateji">Adım adım strateji oluştur</a></div>
+    }
+
+    <div class="dashboard-overview">
+        <article class="surface surface--chart dashboard-equity">
+            <div class="surface-head">
+                <div><h2>Portföy değeri</h2><p>Masraflar düşüldükten sonraki değer · @SettlementAsset</p></div>
+            </div>
+            <EquityChart Points="equityPoints" Asset="@SettlementAsset" />
+        </article>
+        <aside class="dashboard-context" aria-label="Sanal deneme özeti">
+            <div class="dashboard-context__head"><span class="metric-label">Sanal deneme</span><strong class="@(healthy ? "positive" : "negative")">@(health?.Heartbeat is null ? "Veri yok" : healthy ? "Çalışıyor" : "Kontrol gerekli")</strong><small>@Formatters.DateTime(health?.Heartbeat?.UpdatedAt)</small></div>
+            <div class="dashboard-context__metric"><span class="metric-label">Portföy değeri</span><strong class="metric-value tabular">@(health?.Wallet is null ? "—" : Formatters.Money(health.Wallet.Equity, SettlementAsset))</strong><small>Başlangıç @(health?.Wallet is null ? "—" : Formatters.Money(health.Wallet.InitialCapital, SettlementAsset))</small></div>
+            <div class="dashboard-context__metric"><span class="metric-label">Net kazanç / kayıp</span><strong class="metric-value tabular @(performance is null ? "" : performance.NetPnl >= 0 ? "positive" : "negative")">@(performance is null ? "—" : Formatters.Money(performance.NetPnl, SettlementAsset))</strong><small>@(performance is null ? "Kayıt bulunamadı" : $"{performance.Trades} kapanan işlem")</small></div>
+            <div class="dashboard-context__metric"><span class="metric-label">Zirveden düşüş</span><strong class="metric-value tabular warning">@(health?.Wallet is null ? "—" : Formatters.Percent(health.Wallet.Drawdown))</strong><small>Sınır %10</small></div>
+        </aside>
+    </div>
+
+    <article class="surface surface--wide dashboard-positions">
+        <div class="surface-head">
+            <div><h2>Açık işlemler</h2><p>Yönü, miktarı ve zararı durdurma fiyatı</p></div>
+            <span class="badge">@positions.Count açık</span>
+        </div>
+        @if (positions.Count == 0)
+        {
+            <div class="empty-state"><div><strong>Açık işlem yok.</strong>Bu bir hata değildir; nedenini Sinyaller sayfasında görebilirsin.</div></div>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table class="data-table">
+                    <thead><tr><th>Coin</th><th>Yön</th><th>Giriş</th><th>Zarar durdurma</th><th>Miktar</th></tr></thead>
+                    <tbody>
+                        @foreach (var position in positions)
+                        {
+                            <tr>
+                                <td><strong>@position.Symbol</strong></td>
+                                <td>@Formatters.TradeDirection(position.Direction)</td>
+                                <td>@Formatters.Number(position.EntryPrice, 6)</td>
+                                <td>@Formatters.Number(position.CurrentStop, 6)</td>
+                                <td>@Formatters.Number(position.RemainingQuantity, 6)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </article>
+
+    <details class="progressive-panel" open="@(!string.IsNullOrWhiteSpace(RequestedSymbol) || RequestedUnixTimestamp is not null)"><summary>Coin grafiğini ve sinyal ayrıntılarını incele</summary>
+    <div class="workspace-grid workspace-grid--dashboard dashboard-details progressive-panel__body">
+
+        <article class="surface">
+            <div class="surface-head"><div><h2>İşlemler neden açılmadı?</h2><p>Son değerlendirmelerde en sık görülen nedenler</p></div></div>
+            <div class="funnel">
+                @foreach (var item in funnel.Take(6))
+                {
+                    <div class="funnel-row">
+                        <span class="funnel-row__label" title="@Formatters.TradeReason(item.Key)">@Formatters.TradeReason(item.Key)</span>
+                        <span class="funnel-row__bar"><span style="width:@BarWidth(item.Value)%"></span></span>
+                        <span class="funnel-row__value">@item.Value</span>
+                    </div>
+                }
+                @if (funnel.Count == 0)
+                {
+                    <div class="empty-state"><div><strong>Henüz değerlendirme yok.</strong>Yeni fiyat verisi bekleniyor.</div></div>
+                }
+            </div>
+        </article>
+
+        <article class="surface">
+            <div class="surface-head">
+                <div><h2>Takip edilen coinler</h2><p>@Formatters.DateTime(universe?.AsOf)</p></div>
+                <a href="/uygulama/coin-evreni">Tümü</a>
+            </div>
+            <div class="coin-flow">
+                @foreach (var symbol in universe?.Symbols.Take(12) ?? [])
+                {
+                    <button type="button" class="coin" data-selected="@(symbol == selectedSymbol)" @onclick="() => SelectSymbolAsync(symbol)">@symbol</button>
+                }
+                @if (universe?.Symbols.Count is null or 0)
+                {
+                    <span class="muted">Henüz takip listesi yok.</span>
+                }
+            </div>
+        </article>
+
+        <article class="surface surface--wide">
+            <div class="surface-head">
+                <div><h2>@(selectedSymbol ?? "Coin") fiyat grafiği</h2><p>Fiyat, işlemlerin ve @BenchmarkDescription</p></div>
+            </div>
+            <MarketChart Symbol="@(selectedSymbol ?? string.Empty)" Candles="candles" Trades="trades" Positions="positions" Asset="@SettlementAsset" BenchmarkSymbol="@BenchmarkSymbol" BenchmarkCandles="benchmarkCandles" FocusTimestamp="@FocusTimestamp" StrategyRun="performance?.LatestRun" />
+        </article>
+
+    </div></details>
 }
 
 @code {
-    private bool loading=true, healthy; private BotHealthDto? health; private PerformanceDto? performance; private UniverseSnapshotDto? universe;
-    private IReadOnlyList<SignalEvaluationDto> signals=[]; private IReadOnlyList<PositionDto> positions=[]; private IReadOnlyList<TradeDto> trades=[]; private List<KeyValuePair<string,int>> funnel=[];
-    protected override Task OnInitializedAsync()=>LoadAsync();
-    private async Task LoadAsync(){loading=true;var a=Engine.GetStatusAsync();var b=Engine.GetPerformanceAsync();var c=Engine.GetUniverseAsync();var d=Engine.GetSignalsAsync(100);var e=Engine.GetPositionsAsync();var f=Engine.GetTradesAsync(30);await Task.WhenAll(a,b,c,d,e,f);health=await a;performance=await b;universe=await c;signals=await d;positions=await e;trades=await f;healthy=health?.Heartbeat?.Status=="HEALTHY"&&health.Heartbeat.AgeSeconds<180;funnel=signals.SelectMany(x=>x.Reasons.Count>0?x.Reasons:["GEÇTİ"]).GroupBy(x=>x).Select(x=>new KeyValuePair<string,int>(x.Key,x.Count())).OrderByDescending(x=>x.Value).ToList();loading=false;}
-    private string BarWidth(int value)=>Math.Max(8, value*100/Math.Max(1,funnel.FirstOrDefault().Value)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    [SupplyParameterFromQuery(Name = "symbol")] public string? RequestedSymbol { get; set; }
+    [SupplyParameterFromQuery(Name = "at")] public long? RequestedUnixTimestamp { get; set; }
+
+    private bool loading = true;
+    private bool hasLoaded;
+    private bool healthy;
+    private BotHealthDto? health;
+    private PerformanceDto? performance;
+    private UniverseSnapshotDto? universe;
+    private IReadOnlyList<SignalEvaluationDto> signals = [];
+    private IReadOnlyList<PositionDto> positions = [];
+    private IReadOnlyList<TradeDto> trades = [];
+    private IReadOnlyList<EquityPointDto> equityPoints = [];
+    private IReadOnlyList<CandleDto> candles = [];
+    private IReadOnlyList<CandleDto> benchmarkCandles = [];
+    private string? selectedSymbol;
+    private DateTimeOffset? FocusTimestamp => RequestedUnixTimestamp is >= -62_135_596_800 and <= 253_402_300_799
+        ? DateTimeOffset.FromUnixTimeSeconds(RequestedUnixTimestamp.Value)
+        : null;
+    private List<KeyValuePair<string, int>> funnel = [];
+    private string SettlementAsset
+    {
+        get
+        {
+            var value = performance?.SettlementAsset ?? health?.Wallet?.SettlementAsset ?? universe?.SettlementAsset;
+            return string.IsNullOrWhiteSpace(value) ? "—" : value.Trim().ToUpperInvariant();
+        }
+    }
+    private string BenchmarkSymbol => !string.IsNullOrWhiteSpace(universe?.BenchmarkSymbol)
+        ? universe.BenchmarkSymbol.Trim().ToUpperInvariant()
+        : SettlementAsset == "—" ? string.Empty : $"BTC{SettlementAsset}";
+    private string BenchmarkDescription => string.IsNullOrWhiteSpace(BenchmarkSymbol)
+        ? "karşılaştırma yok"
+        : $"karşılaştırma için {BenchmarkSymbol}";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        var statusTask = Engine.GetStatusAsync();
+        var performanceTask = Engine.GetPerformanceAsync();
+        var universeTask = Engine.GetUniverseAsync();
+        var signalsTask = Engine.GetSignalsAsync(100);
+        var positionsTask = Engine.GetPositionsAsync();
+        var tradesTask = Engine.GetTradesAsync(30);
+        var equityTask = Engine.GetEquityAsync(500);
+        await Task.WhenAll(statusTask, performanceTask, universeTask, signalsTask, positionsTask, tradesTask, equityTask);
+
+        health = await statusTask;
+        performance = await performanceTask;
+        universe = await universeTask;
+        signals = await signalsTask;
+        positions = await positionsTask;
+        trades = await tradesTask;
+        equityPoints = await equityTask;
+        var requested = universe?.Symbols.FirstOrDefault(symbol => string.Equals(symbol, RequestedSymbol, StringComparison.OrdinalIgnoreCase));
+        selectedSymbol = requested ?? (universe?.Symbols.Contains(selectedSymbol ?? string.Empty, StringComparer.Ordinal) == true
+            ? selectedSymbol
+            : universe?.Symbols.FirstOrDefault());
+        await LoadMarketAsync();
+        healthy = health?.Heartbeat?.Status == "HEALTHY" && health.Heartbeat.AgeSeconds < 180;
+        funnel = signals
+            .SelectMany(x => x.Reasons.Count > 0 ? x.Reasons : ["ALL_GATES_PASSED"])
+            .GroupBy(x => x)
+            .Select(x => new KeyValuePair<string, int>(x.Key, x.Count()))
+            .OrderByDescending(x => x.Value)
+            .ToList();
+        hasLoaded = true;
+        loading = false;
+    }
+
+    private async Task SelectSymbolAsync(string symbol)
+    {
+        selectedSymbol = symbol;
+        await LoadMarketAsync();
+    }
+
+    private async Task LoadMarketAsync()
+    {
+        if (selectedSymbol is null) { candles = []; benchmarkCandles = []; return; }
+        var selectedTask = Engine.GetCandlesAsync(selectedSymbol, 10_000);
+        var benchmarkTask = string.IsNullOrWhiteSpace(BenchmarkSymbol) || string.Equals(selectedSymbol, BenchmarkSymbol, StringComparison.Ordinal)
+            ? selectedTask
+            : Engine.GetCandlesAsync(BenchmarkSymbol, 10_000);
+        await Task.WhenAll(selectedTask, benchmarkTask);
+        candles = await selectedTask;
+        benchmarkCandles = string.IsNullOrWhiteSpace(BenchmarkSymbol) ? [] : await benchmarkTask;
+    }
+
+    private string BarWidth(int value) =>
+        Math.Max(8, value * 100 / Math.Max(1, funnel.FirstOrDefault().Value))
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

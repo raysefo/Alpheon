@@ -1,0 +1,160 @@
+@page "/uygulama/kayitlar"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IMarketFlowService FlowService
+@inject IJSRuntime JS
+@inject ILogger<MarketRecordings> Logger
+@inject Microsoft.Extensions.Hosting.IHostApplicationLifetime HostLifetime
+
+<PageTitle>Alpheon — Kayıtlı oturumlar</PageTitle>
+<section class="recordings-page" @onkeydown="KeyDown">
+    <div class="workspace-head"><div><h1>Kayıtlı oturumlar</h1><p>Kaydettiğin piyasa oturumlarını bul, not ekle ve grafikte yeniden incele.</p></div><a class="button button--ghost" href="/uygulama/akis">Canlı akışa git</a></div>
+    <div class="recordings-summary" data-testid="recording-quota">
+        <div><strong>@records.Count / 20 oturum</strong><span>@Size(records.Sum(x => x.Bytes)) / 256 MB kullanılıyor</span></div>
+        <progress aria-label="Kayıt alanı kullanımı" max="268435456" value="@records.Sum(x => x.Bytes)"></progress>
+        <p>Kayıtlar yalnızca sana görünür. Dışa aktardığın ZIP dosyası kaydı, adını ve notunu içerir.</p>
+    </div>
+    <div class="recording-filters">
+        <label>Coin<select aria-label="Kayıt coin filtresi" @bind="symbol" disabled="@FormLocked"><option value="">Tüm coinler</option>@foreach (var item in MarketFlowSymbols.Supported) { <option value="@item">@item</option> }</select></label>
+        <DateField @key="(dateReset, 0)" Label="Başlangıç tarihi" @bind-Value="from" ValidityChanged="value => fromValid = value" Disabled="@FormLocked" />
+        <DateField @key="(dateReset, 1)" Label="Bitiş tarihi" @bind-Value="to" ValidityChanged="value => toValid = value" Disabled="@FormLocked" />
+        <label class="recording-search">Ad veya not ara<input type="search" aria-label="Ad veya not ara" @bind="search" @bind:event="oninput" maxlength="200" disabled="@FormLocked" /></label>
+        <div class="recording-filter-actions"><button class="button button--ghost" @onclick="ClearFilters" disabled="@FormLocked">Filtreleri temizle</button><button @ref="refreshButton" class="button button--ghost" @onclick="Reload" disabled="@FormLocked">Yenile</button></div>
+    </div>
+    @if (InvalidDates) { <p class="recording-error" role="alert">Başlangıç tarihi bitiş tarihinden sonra olamaz.</p> }
+    @if (error is not null) { <p class="recording-error" role="alert" data-error-code="@errorCode">@error</p> }
+    @if (message is not null) { <p class="recording-message" role="status">@message</p> }
+    @if (loading) { <p role="status" data-testid="recordings-loading">Kayıtlar kontrol ediliyor…</p> }
+    else
+    {
+        <p class="recording-result-count" role="status">@Filtered.Count() oturum gösteriliyor · toplam @records.Count @if (search.Trim().Length > 0) { <span>· “@search.Trim()” araması</span> }</p>
+        @if (!Filtered.Any())
+        {
+            <div class="recording-empty" data-testid="recordings-empty"><h2>@(records.Count == 0 ? "Henüz kayıtlı oturum yok" : "Bu filtrelerle oturum bulunamadı")</h2><p>@(records.Count == 0 ? "Alım–satım akışında bir kayıt başlatıp durdurduğunda burada görünür." : "Coin, tarih veya arama alanını değiştir. Tüm kayıtları görmek için filtreleri temizle.")</p>@if (records.Count == 0) { <a class="button" href="/uygulama/akis">İlk kaydını oluştur</a> } else { <button class="button button--ghost" type="button" @onclick="ClearFilters" disabled="@FormLocked">Tüm kayıtları göster</button> }</div>
+        }
+        <div class="recording-list" aria-busy="@busy">
+        @foreach (var item in Filtered)
+        {
+            <article class="recording-card" data-recording-id="@item.Id" data-integrity="@item.Integrity" @key="item.Id">
+                <div class="recording-card-head"><div><p class="recording-symbol">@(item.Symbol.Length > 0 ? item.Symbol : "Kaynak bilinmiyor") · @item.CreatedAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss")</p><h2>@Title(item)</h2></div><span class="recording-badge" data-integrity="@item.Integrity">@Integrity(item)</span></div>
+                <p class="recording-hint">Kayıt süresi: @Duration(item.Duration)</p>
+                <details class="progressive-panel"><summary>Dosya ve veri ayrıntıları</summary><dl class="recording-stats progressive-panel__body"><div><dt>Dosya boyutu</dt><dd>@Size(item.Bytes)</dd></div><div><dt>Kaydedilen veri paketi</dt><dd>@Number(item.Events)</dd></div><div><dt>İşlem akışı kesintisi</dt><dd>@Number(item.Gaps)</dd></div><div><dt>Alım–satım emir listesi kesintisi</dt><dd>@Number(item.DepthGaps)</dd></div></dl></details>
+                @if (item.BookmarkCount > 0) { <p class="recording-hint">@item.BookmarkCount yer imi · Grafikte açıp işaretli anlara dönebilirsin.</p> }
+                @if (item.Note.Length > 0) { <p class="recording-note">@item.Note</p> }
+                @if (item.Integrity == "gaps") { <p class="recording-hint">Kayıtta bağlantı kesintileri var; eksik kısımlar grafikte işaretli. Bunu tam bir piyasa geçmişi olarak görme.</p> }
+                @if (item.Integrity == "invalid") { <p class="recording-hint">Dosya bozuk veya düzgün kapanmamış. Grafikte açılamaz ve dışa aktarılamaz.</p> }
+                @if (item.Integrity == "in_use") { <p class="recording-hint">Kayıt şu anda başka bir sayfada kullanılıyor. İş bitince listeyi yenile.</p> }
+                @if (!item.MetadataHealthy) { <p class="recording-error">Ad ve not okunamadı. Düzenleyip yeniden kaydedersen düzelir.</p> }
+                <div class="recording-actions">
+                    @if (CanRead(item) && !FormLocked) { <a class="button" href="@($"/uygulama/akis?kayit={item.Id}")">Grafikte aç</a> }
+                    else { <button class="button" disabled>Grafikte aç</button> }
+                    <button class="button button--ghost" @onclick="() => BeginEdit(item)" disabled="@(FormLocked || item.Integrity == "in_use")">Adı ve notu düzenle</button>
+                    <button class="button button--ghost" @onclick="() => Export(item)" disabled="@(FormLocked || !CanRead(item) || !item.MetadataHealthy)">Dışa aktar</button>
+                    <button class="button recording-delete" @onclick="() => BeginDelete(item)" disabled="@(FormLocked || item.Integrity == "in_use")">Sil</button>
+                </div>
+                @if (editing?.Id == item.Id)
+                {
+                    <form class="recording-editor" @onsubmit="Save" @onsubmit:preventDefault>
+                        <label>Oturum adı<input @ref="nameInput" aria-label="Oturum adı" maxlength="80" @bind="draftName" @bind:event="oninput" disabled="@busy" /><span>İsteğe bağlı · @draftName.Length / 80</span></label>
+                        <label>Not<textarea aria-label="Oturum notu" maxlength="2000" rows="4" @bind="draftNote" @bind:event="oninput" disabled="@busy"></textarea><span>@draftNote.Length / 2.000</span></label>
+                        <div class="recording-actions"><button class="button" type="submit" disabled="@(busy || stale)">Değişiklikleri kaydet</button><button class="button button--ghost" type="button" @onclick="Cancel" disabled="@busy">Vazgeç</button></div>
+                    </form>
+                }
+                @if (deleting?.Id == item.Id)
+                {
+                    <div class="recording-confirm" role="alert"><strong>“@Title(deleting)” kalıcı olarak silinsin mi?</strong><p>Kayıt, adı ve notu birlikte silinir. Bu işlem geri alınamaz.</p><div class="recording-actions"><button @ref="cancelDeleteButton" class="button button--ghost" @onclick="Cancel" disabled="@busy">Vazgeç</button><button class="button recording-delete" @onclick="ConfirmDelete" disabled="@(busy || stale)">Evet, kalıcı olarak sil</button></div></div>
+                }
+            </article>
+        }
+        </div>
+        <p class="recording-hint">Kayıt süresi, kaydı başlattığın andan durdurduğun ana kadar geçen süredir. Saatler sunucunun yerel saatine göredir.</p>
+    }
+</section>
+
+@code {
+    private IReadOnlyList<MarketFlowRecording> records = [];
+    private string symbol = "", search = "", draftName = "", draftNote = "";
+    private DateTime? from, to;
+    private bool fromValid = true, toValid = true;
+    private int dateReset;
+    private MarketFlowRecording? editing, deleting;
+    private string? error, errorCode, message;
+    private bool busy, loading = true, stale, focusName, focusCancel, focusRefresh;
+    private ElementReference nameInput, cancelDeleteButton, refreshButton;
+    private IJSObjectReference? module;
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenRegistration shutdown;
+    private bool FormLocked => busy || editing is not null || deleting is not null;
+    private bool InvalidDates => from is not null && to is not null && from.Value.Date > to.Value.Date;
+    private IEnumerable<MarketFlowRecording> Filtered => InvalidDates || !fromValid || !toValid ? [] : records.Where(x =>
+        (symbol.Length == 0 || x.Symbol == symbol) && (from is null || x.CreatedAt.ToLocalTime().Date >= from.Value.Date) &&
+        (to is null || x.CreatedAt.ToLocalTime().Date <= to.Value.Date) &&
+        (search.Trim().Length == 0 || (x.Name + " " + x.Note + " " + x.Symbol).Contains(search.Trim(), StringComparison.CurrentCultureIgnoreCase)));
+    private static bool CanRead(MarketFlowRecording item) => item.Integrity is "verified" or "gaps";
+    private static string Title(MarketFlowRecording item) => item.Name.Length > 0 ? item.Name : $"{(item.Symbol.Length > 0 ? item.Symbol : "Piyasa")} oturumu · {item.Id[..8]}";
+    private static string Integrity(MarketFlowRecording item) => item.Integrity switch { "verified" => "Doğrulandı", "gaps" => "Kesintili", "in_use" => "Kullanımda", "invalid" => "Doğrulanamadı", _ => "Erişilemiyor" };
+    private static string Number(int? number) => number?.ToString("N0") ?? "—";
+    private static string Size(long bytes) => bytes >= 1048576 ? $"{bytes / 1048576d:0.##} MB" : $"{bytes / 1024d:0.#} KB";
+    private static string Duration(TimeSpan? duration) => duration is { } value ? value.TotalHours >= 1 ? $"{(int)value.TotalHours} sa {value.Minutes} dk" : value.TotalMinutes >= 1 ? $"{(int)value.TotalMinutes} dk {value.Seconds} sn" : $"{value.TotalSeconds:0.#} sn" : "Bilinmiyor";
+    protected override async Task OnInitializedAsync() { shutdown = HostLifetime.ApplicationStopping.Register(() => lifetime.Cancel()); await Reload(); }
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (busy) return;
+        try
+        {
+            if (focusName) { focusName = false; await nameInput.FocusAsync(); }
+            if (focusCancel) { focusCancel = false; await cancelDeleteButton.FocusAsync(); }
+            if (focusRefresh) { focusRefresh = false; await refreshButton.FocusAsync(); }
+        }
+        catch (JSDisconnectedException) { }
+    }
+    private async Task Run(Func<Task> action, string operation)
+    {
+        if (busy) return; busy = true; error = null; errorCode = null; message = null;
+        try { await action(); }
+        catch (MarketFlowRecordingException ex) { error = ex.Message; errorCode = ex.Code; if (ex.Code == "stale") stale = true; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (JSDisconnectedException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or JSException or System.Text.Json.JsonException)
+        {
+            errorCode = "operation_failed"; error = ex is UnauthorizedAccessException ? "Çalışma alanı erişimin değişti. Sayfayı yenile." : "İşlem tamamlanamadı. Bağlantını kontrol edip yeniden dene.";
+            Logger.LogWarning("Kayıt yönetimi işlemi başarısız. Operation: {Operation}, Failure: {Failure}", operation, ex.GetType().Name);
+        }
+        finally { busy = false; }
+    }
+    private Task Reload() => Run(async () => { try { records = await FlowService.ListAsync(lifetime.Token); } finally { loading = false; } }, "list");
+    private void ClearFilters() { symbol = search = ""; from = to = null; fromValid = toValid = true; dateReset++; }
+    private void BeginEdit(MarketFlowRecording item) { editing = item; deleting = null; draftName = item.Name; draftNote = item.Note; stale = false; error = message = null; focusName = true; }
+    private void BeginDelete(MarketFlowRecording item) { deleting = item; editing = null; stale = false; error = message = null; focusCancel = true; }
+    private Task Cancel() { editing = deleting = null; stale = false; focusRefresh = true; return Reload(); }
+    private Task KeyDown(KeyboardEventArgs args) => args.Key == "Escape" && !busy && (editing is not null || deleting is not null) ? Cancel() : Task.CompletedTask;
+    private Task Save() => Run(async () =>
+    {
+        if (editing is null || stale) return;
+        await FlowService.UpdateRecordingAsync(editing.Id, draftName, draftNote, editing.Revision, lifetime.Token);
+        records = await FlowService.ListAsync(lifetime.Token); editing = null; focusRefresh = true; message = "Oturum adı ve notu kaydedildi.";
+    }, "update");
+    private Task ConfirmDelete() => Run(async () =>
+    {
+        if (deleting is null || stale) return;
+        await FlowService.DeleteRecordingAsync(deleting.Id, deleting.Revision, lifetime.Token);
+        records = await FlowService.ListAsync(lifetime.Token); deleting = null; focusRefresh = true; message = "Seçili oturum silindi.";
+    }, "delete");
+    private Task Export(MarketFlowRecording item) => Run(async () =>
+    {
+        var export = await FlowService.ExportRecordingAsync(item.Id, lifetime.Token);
+        await using var stream = export.Content;
+        using var reference = new DotNetStreamReference(stream, leaveOpen: true);
+        module ??= await JS.InvokeAsync<IJSObjectReference>("import", lifetime.Token, "./js/recording-download.js");
+        await module.InvokeVoidAsync("download", lifetime.Token, export.DownloadName, reference);
+        message = "ZIP dosyası indirmeye hazırlandı.";
+    }, "export");
+    public async ValueTask DisposeAsync()
+    {
+        shutdown.Dispose(); await lifetime.CancelAsync();
+        if (module is not null) { try { await module.DisposeAsync(); } catch (JSDisconnectedException) { } }
+        lifetime.Dispose();
+    }
+}

@@ -1,0 +1,64 @@
+@page "/grafik-dogrulama"
+@page "/gosterge-dogrulama"
+@layout Alpheon.Web.Components.Layout.AppLayout
+@using System.Text.Json
+@using Alpheon.Contracts
+@using Alpheon.Web.Components
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.AspNetCore.Components
+@inject IWebHostEnvironment Environment
+@inject NavigationManager Navigation
+@rendermode Microsoft.AspNetCore.Components.Web.RenderMode.InteractiveServer
+
+<PageTitle>@(IsIndicatorEvidence ? "Gösterge doğrulaması · Alpheon" : "Gerçek verili grafik doğrulaması · Alpheon")</PageTitle>
+<section style="max-width:1440px;margin:auto;min-width:0">
+    <h1>@(IsIndicatorEvidence ? "Gösterge doğrulaması" : "Gerçek verili grafik doğrulaması")</h1>
+    @if (IsIndicatorEvidence)
+    {
+        <p>Göstergeler aynı gerçek mumlarda iki doğrulama ayarıyla karşılaştırılır: ATR 20 × 1,5 ve ATR 7 × 2,4. Arşiv işlemleri bu ayarlarla yeniden üretilmez.</p>
+    }
+    <p>Binance USDⓈ-M Futures · 4 saat · Fiyat: USDT · Hacim: baz varlık</p>
+    <p><strong>İşlemler tarihsel simülasyon arşividir.</strong> Giriş ve son çıkış gösterilir; ara TP1 dolumları bu arşivde bulunmaz. Çıkıştaki net tutar toplam pozisyon sonucudur.</p>
+    @if (error is not null)
+    {
+        <p role="alert">@error</p>
+    }
+    else if (snapshot is not null)
+    {
+        <p data-testid="ledger-status">Yerel paper defteri: @snapshot.Ledger["trade_history"] işlem, @snapshot.Ledger["positions"] pozisyon. Canlı paper işlem eşleşmesi henüz doğrulanamadı.</p>
+        <label>Doğrulama örneği
+            <select aria-label="Doğrulama örneği" @bind="selected" style="min-height:44px;max-width:100%;margin:8px">
+                @foreach (var item in snapshot.Cases) { <option value="@item.Id">@item.Label</option> }
+            </select>
+        </label>
+        <p><a href="@Current.Source.Url" target="_blank" rel="noopener noreferrer">Ham piyasa kaynağı</a> · <a href="@(IsIndicatorEvidence ? "/indicator-evidence/snapshot" : "/chart-evidence/snapshot")">Doğrulama verisini aç</a></p>
+        <p style="overflow-wrap:anywhere;font-size:.85rem">Alınma zamanı (UTC): @Current.Source.FetchedAt.ToString("u") · SHA-256: @Current.Source.Sha256</p>
+        <MarketChart @key="selected" DrawingContext="@($"chart-evidence:{selected}")" Symbol="@Current.Symbol" Asset="USDT" Candles="Current.Candles" Trades="Current.Trades" StrategyRun="Current.StrategyRun" />
+    }
+</section>
+
+@code {
+    private EvidenceSnapshot? snapshot;
+    private string selected = "0";
+    private string? error;
+    private bool IsIndicatorEvidence => new Uri(Navigation.Uri).AbsolutePath == "/gosterge-dogrulama";
+    private EvidenceCase Current => snapshot!.Cases.Single(x => x.Id == selected);
+    protected override void OnInitialized()
+    {
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(Environment.ContentRootPath, IsIndicatorEvidence
+                ? "../../.playwright-mcp/indicator-evidence/snapshot.json" : "../../.playwright-mcp/real-chart-evidence/snapshot.json"));
+            snapshot = JsonSerializer.Deserialize<EvidenceSnapshot>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (snapshot?.Cases.Count is not > 0) error = "Doğrulama verisi boş.";
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            error = IsIndicatorEvidence ? "Doğrulama verisi bulunamadı. tools/prepare_indicator_evidence.py betiğini çalıştırın."
+                : "Doğrulama verisi bulunamadı. tools/prepare_real_chart_evidence.py betiğini çalıştırın.";
+        }
+    }
+    private sealed record EvidenceSnapshot(Dictionary<string, int?> Ledger, List<EvidenceCase> Cases);
+    private sealed record EvidenceCase(string Id, string Label, string Symbol, EvidenceSource Source, List<CandleDto> Candles, List<TradeDto> Trades, JsonElement? StrategyRun);
+    private sealed record EvidenceSource(string Url, DateTimeOffset FetchedAt, string Sha256);
+}

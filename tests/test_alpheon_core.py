@@ -5,11 +5,13 @@ import unittest
 import sqlite3
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 
 from alpheon_core import (
+    BacktestExecutionAssumptions,
     BacktestRunner,
     DataQualityError,
     ExecutionSimulator,
@@ -18,11 +20,13 @@ from alpheon_core import (
     Position,
     RiskManager,
     Signal,
+    SignalEvaluation,
     SQLiteLedger,
     StrategyConfig,
     _bar_exit_and_update,
     _cluster_for_symbol,
     apply_entry_fee,
+    apply_execution_cost,
     apply_funding,
     calculate_indicators,
     calculate_report,
@@ -342,8 +346,97 @@ class ExecutionTests(unittest.TestCase):
         self.assertAlmostEqual(report["portfolio_net_pnl"], 8.79, places=8)
         self.assertAlmostEqual(report["accounting_error"], 0.0, places=8)
 
+    def test_execution_friction_is_reported_separately_from_fees(self) -> None:
+        config = StrategyConfig(spread_bps=2.0, slippage_bps=3.0, taker_fee_rate=0.001)
+        state = PortfolioState(1_000.0, 1_000.0)
+        fill = ExecutionSimulator(config).fill("BUY", 100.0, 2.0)
+
+        apply_execution_cost(state, fill)
+        report = calculate_report(state, pd.DataFrame(), config)
+
+        self.assertAlmostEqual(report["execution_costs"], 0.1, places=8)
+        self.assertEqual(report["settlement_asset"], "USDT")
+
 
 class StrategyTests(unittest.TestCase):
+    def test_execution_assumptions_reject_invalid_values(self) -> None:
+        for delay in (True, -1, 11, 1.5):
+            with self.subTest(delay=delay), self.assertRaises(ValueError):
+                BacktestExecutionAssumptions(entry_delay_bars=delay)  # type: ignore[arg-type]
+        for fill_ratio in (True, 0.0, 1.01, float("nan")):
+            with self.subTest(fill_ratio=fill_ratio), self.assertRaises(ValueError):
+                BacktestExecutionAssumptions(entry_fill_ratio=fill_ratio)
+
+    def test_execution_stress_delays_and_partially_fills_entry(self) -> None:
+        timestamps = pd.date_range("2025-01-01", periods=90, freq="4h", tz="UTC")
+        close = np.full(len(timestamps), 100.0)
+        frame = pd.DataFrame({
+            "timestamp": timestamps,
+            "open": close,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": np.full(len(timestamps), 100_000.0),
+        })
+        config = StrategyConfig(warmup_bars=20, min_quote_volume=1.0, max_hold_bars=100)
+        trade_start = timestamps[60]
+
+        def always_signal(prepared: pd.DataFrame, index: int, symbol: str, _config: StrategyConfig):
+            timestamp = prepared.iloc[index]["timestamp"]
+            signal = Signal(symbol, "LONG", timestamp, 100.0, 1.0, 90.0, 200.0, 1.0, "L1")
+            return signal, SignalEvaluation(timestamp, symbol, True, (), {}, score=1.0)
+
+        with patch("alpheon_core.signal_evaluation_at", side_effect=always_signal):
+            normal, _ = BacktestRunner(config).run({"ETHUSDT": frame}, frame, trade_start_at=trade_start)
+        with patch("alpheon_core.signal_evaluation_at", side_effect=always_signal):
+            stressed, _ = BacktestRunner(
+                config,
+                BacktestExecutionAssumptions(entry_delay_bars=2, entry_fill_ratio=0.60),
+            ).run({"ETHUSDT": frame}, frame, trade_start_at=trade_start)
+
+        normal_entry = next(event for event in normal.events if event.get("event") == "ENTRY")
+        stressed_entry = next(event for event in stressed.events if event.get("event") == "ENTRY")
+        self.assertEqual(
+            pd.Timestamp(stressed_entry["timestamp"]),
+            pd.Timestamp(normal_entry["timestamp"]) + 2 * config.timeframe_delta,
+        )
+        self.assertAlmostEqual(stressed_entry["qty"], normal_entry["qty"] * 0.60, places=8)
+        self.assertAlmostEqual(stressed_entry["qty"], stressed_entry["requested_qty"] * 0.60, places=8)
+        self.assertEqual(stressed_entry["fill_ratio"], 0.60)
+        self.assertEqual(stressed_entry["entry_delay_bars"], 2)
+
+    def test_backtest_trade_start_uses_prior_bars_only_as_warmup(self) -> None:
+        timestamps = pd.date_range("2025-01-01", periods=90, freq="4h", tz="UTC")
+        close = np.full(len(timestamps), 100.0)
+        frame = pd.DataFrame({
+            "timestamp": timestamps,
+            "open": close,
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": np.full(len(timestamps), 100_000.0),
+        })
+        config = StrategyConfig(warmup_bars=20, min_quote_volume=1.0, max_hold_bars=100)
+        trade_start = timestamps[60]
+
+        def always_signal(prepared: pd.DataFrame, index: int, symbol: str, _config: StrategyConfig):
+            timestamp = prepared.iloc[index]["timestamp"]
+            signal = Signal(symbol, "LONG", timestamp, 100.0, 1.0, 90.0, 200.0, 1.0, "L1")
+            return signal, SignalEvaluation(timestamp, symbol, True, (), {}, score=1.0)
+
+        with patch("alpheon_core.signal_evaluation_at", side_effect=always_signal):
+            state, equity = BacktestRunner(config).run(
+                {"ETHUSDT": frame},
+                frame,
+                trade_start_at=trade_start,
+            )
+
+        self.assertFalse(equity.empty)
+        self.assertGreaterEqual(equity["timestamp"].min(), trade_start)
+        entries = [event for event in state.events if event.get("event") == "ENTRY"]
+        self.assertTrue(entries)
+        self.assertTrue(all(pd.Timestamp(event["timestamp"]) >= trade_start for event in entries))
+
     def test_backtest_runner_produces_equity_curve_without_open_candle(self) -> None:
         count = 260
         timestamps = pd.date_range("2025-01-01", periods=count, freq="4h", tz="UTC")

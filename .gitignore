@@ -10,3 +10,5 @@ obj/
 *.user
 workspaces/
 src/Alpheon.Web/App_Data/
+tools/Alpheon.UiPreview/App_Data/
+paper_engine_settings.json

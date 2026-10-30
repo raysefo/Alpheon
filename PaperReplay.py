@@ -143,7 +143,7 @@ def run_replay(
     for direction_report in report["directions"]:
         print(
             f"{direction_report['direction']:<5} | Trades: {direction_report['trades']} | "
-            f"Net PnL: {direction_report['net_pnl']:+.2f} USDT"
+            f"Net PnL: {direction_report['net_pnl']:+.2f} {config.settlement_asset}"
         )
     print(f"Raporlar: {run_dir.resolve()}")
     print("TEMEL KAPILAR GEÇTİ" if report["acceptance"]["accepted"] else "HENÜZ KABUL EDİLMEDİ")

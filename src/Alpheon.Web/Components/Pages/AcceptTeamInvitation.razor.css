@@ -1,0 +1,4 @@
+.invite-page { min-block-size: 70vh; display: grid; place-items: center; padding: 1rem; }
+.invite-card { inline-size: min(100%, 34rem); text-align: center; }
+.invite-card h1 { margin-block: 0.5rem; }
+.invite-card p { color: var(--app-muted); line-height: 1.6; }

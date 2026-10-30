@@ -1,0 +1,69 @@
+@using System.Globalization
+@typeparam TValue
+
+<div class="date-field">
+    <label for="@id">@Label</label>
+    <div class="date-field-entry">
+        <input id="@id" type="text" inputmode="numeric" autocomplete="off" placeholder="gg/aa/yyyy" maxlength="10" aria-label="@Label" aria-invalid="@(!valid ? "true" : null)" aria-describedby="@(ShowError ? id + "-error" : null)" disabled="@Disabled" @bind="text" @bind:event="oninput" @bind:after="TextChanged" @onblur="() => touched = true" />
+        <span class="date-field-calendar" title="Takvimden seç">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4m8-4v4M4 10h16m-12 4h2m4 0h2" /></svg>
+            <input class="date-field-native" type="date" aria-label="@(Label + " için takvim")" disabled="@Disabled" value="@(valid ? Iso(Value) : "")" min="@Iso(Minimum)" max="@Iso(Maximum)" @onchange="CalendarChanged" />
+        </span>
+    </div>
+    @if (ShowError) { <span class="date-field-error" id="@(id + "-error")" role="alert">@error</span> }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "Tarih";
+    [Parameter] public TValue Value { get; set; } = default!;
+    [Parameter] public EventCallback<TValue> ValueChanged { get; set; }
+    [Parameter] public EventCallback<bool> ValidityChanged { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public DateOnly? Minimum { get; set; }
+    [Parameter] public DateOnly? Maximum { get; set; }
+    private readonly string id = "date-" + Guid.NewGuid().ToString("N");
+    private TValue previous = default!;
+    private string text = "";
+    private string? error;
+    private bool initialized, valid = true, touched;
+    private bool ShowError => error is not null && (touched || text.Length >= 10);
+    private static DateOnly? Day(object? value) => value switch { DateOnly day => day, DateTime day => DateOnly.FromDateTime(day), null => null, _ => throw new InvalidOperationException("Desteklenmeyen tarih türü.") };
+    private static string Iso(object? value) => Day(value)?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "";
+    private static string Display(object? value) => Day(value)?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "";
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!initialized || !EqualityComparer<TValue>.Default.Equals(previous, Value)) { text = Display(Value); previous = Value; initialized = true; touched = false; }
+        await ValidateAndNotify();
+    }
+    private string? Validate(out DateOnly? day)
+    {
+        day = null;
+        if (text.Length == 0) return Nullable.GetUnderlyingType(typeof(TValue)) is not null ? null : "Tarih girin (gg/aa/yyyy).";
+        if (!DateOnly.TryParseExact(text, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) return "Geçerli bir tarihi gg/aa/yyyy biçiminde girin.";
+        day = parsed;
+        if (Minimum is { } min && parsed < min) return $"Tarih {Display(min)} veya sonrası olmalı.";
+        if (Maximum is { } max && parsed > max) return $"Tarih {Display(max)} veya öncesi olmalı.";
+        return null;
+    }
+    private async Task ValidateAndNotify()
+    {
+        error = Validate(out _); var next = error is null;
+        if (next != valid) { valid = next; await ValidityChanged.InvokeAsync(next); }
+    }
+    private async Task TextChanged()
+    {
+        if (text.Length == 8 && text.All(char.IsAsciiDigit)) text = text[..2] + "/" + text[2..4] + "/" + text[4..];
+        await ValidateAndNotify();
+        if (!valid) return;
+        _ = Validate(out var day);
+        object? value = day is null ? null : (Nullable.GetUnderlyingType(typeof(TValue)) ?? typeof(TValue)) == typeof(DateOnly) ? day.Value : day.Value.ToDateTime(TimeOnly.MinValue);
+        await ValueChanged.InvokeAsync(value is null ? default! : (TValue)value);
+    }
+    private Task CalendarChanged(ChangeEventArgs args)
+    {
+        var raw = args.Value as string;
+        text = string.IsNullOrEmpty(raw) ? "" : DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? Display(day) : raw;
+        touched = true;
+        return TextChanged();
+    }
+}

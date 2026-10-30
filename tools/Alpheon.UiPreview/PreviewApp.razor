@@ -1,0 +1,17 @@
+@namespace Alpheon.UiPreview
+@using Microsoft.AspNetCore.Components.Routing
+@using Microsoft.AspNetCore.Components.Web
+<!DOCTYPE html>
+<html lang="tr">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><base href="/" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<link rel="stylesheet" href="styles.css" /><link rel="stylesheet" href="app.css" /><link rel="stylesheet" href="Alpheon.Web.styles.css" /><link rel="stylesheet" href="public-ui.css" /><HeadOutlet @rendermode="new InteractiveServerRenderMode()" />
+<style>.preview-label{position:relative;z-index:2;padding:.4rem .8rem;background:#fff4d7;color:#46320c;border-bottom:1px solid #d6bc81;font:600 .78rem/1.4 system-ui;text-align:center}</style></head>
+<body>
+<div class="preview-label">Önizleme · Çalışma alanı örnek veriler · Eğitimde gerçek piyasa modu seçilebilir</div>
+<Router AppAssembly="typeof(PreviewApp).Assembly" AdditionalAssemblies="new[] { typeof(Alpheon.Web.Components.Pages.Dashboard).Assembly }">
+    <Found Context="route"><RouteView RouteData="route" DefaultLayout="typeof(Alpheon.Web.Components.Layout.MarketingLayout)" /></Found>
+</Router>
+<script src="_framework/blazor.web.js"></script><script src="site.js"></script>
+</body>
+</html>

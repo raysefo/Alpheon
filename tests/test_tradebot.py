@@ -103,6 +103,27 @@ class AcceptanceTests(unittest.TestCase):
         )
         self.assertTrue(all(passed for passed, _detail in checks.values()), checks)
 
+    def test_acceptance_details_use_configured_settlement_asset(self) -> None:
+        config = StrategyConfig(
+            market_type="spot",
+            quote_asset="TRY",
+            settlement_asset="TRY",
+            benchmark_symbol="BTCTRY",
+            selected_instruments=("ETHTRY",),
+            allowed_directions=("LONG",),
+        )
+        checks = evaluate_acceptance(
+            passing_report(),
+            [{"net_pnl": 25.0}, {"net_pnl": 20.0}, {"net_pnl": 15.0}, {"net_pnl": -2.0}],
+            {"portfolio_net_pnl": 25.0, "profit_factor": 1.3},
+            [5.0, 2.0, -1.0, 3.0],
+            config,
+            1095,
+        )
+
+        self.assertEqual(checks["Kapanmış işlem net PnL pozitif"][1], "+100.00 TRY")
+        self.assertEqual(checks["Portföy MTM PnL pozitif"][1], "+98.00 TRY")
+
     def test_gate_rejects_unreconciled_or_fragile_result(self) -> None:
         report = passing_report()
         report["accounting_error"] = 4.0

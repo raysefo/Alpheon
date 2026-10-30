@@ -1,0 +1,9 @@
+.renewal-dialog { width: min(32rem, calc(100vw - 2rem)); padding: 1.5rem; border-radius: 1rem; background: var(--surface, #fff); color: var(--text, #182b25); box-shadow: 0 1rem 4rem #0003; }
+.renewal-dialog h2 { margin: 0 0 1rem; }
+.renewal-dialog p { line-height: 1.6; overflow-wrap: anywhere; }
+.renewal-actions { display: flex; justify-content: center; gap: .75rem; flex-wrap: wrap; margin-top: 1.5rem; }
+.renewal-actions button { min-height: 44px; margin-inline: 0; }
+.renewal-note { line-height: 1.6; }
+.surface-head { flex-wrap: wrap; }
+.surface-head > div { flex: 1 1 12rem; }
+

@@ -1,4 +1,8 @@
 @inherits LayoutComponentBase
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject IBillingPortalService Billing
+@inject IWorkspaceService Workspaces
+@inject NavigationManager Navigation
 
 <a class="skip-link" href="#app-main">İçeriğe geç</a>
 <div class="app-shell">
@@ -10,44 +14,147 @@
 
         <div class="workspace-switcher" aria-label="Aktif çalışma alanı">
             <span class="workspace-switcher__mark" aria-hidden="true"><span class="status-dot"></span></span>
-            <span class="workspace-switcher__copy"><strong>Paper çalışma alanı</strong><span>Deneysel mod · salt izleme</span></span>
+            @if (workspaceOptions.Count > 1)
+            {
+                <form class="workspace-switcher__form" action="/Account/SelectWorkspace" method="post">
+                    <AntiforgeryToken /><input type="hidden" name="returnUrl" value="@ReturnUrl" />
+                    <label class="workspace-switcher__copy"><span class="visually-hidden">Çalışma alanı seç</span><select name="workspaceId" aria-label="Çalışma alanı seç" onchange="this.form.requestSubmit()">@foreach (var item in workspaceOptions) { <option value="@item.Id" selected="@(item.Id == activeWorkspaceId)">@item.Name</option> }</select><span>@planName · @roleName</span></label>
+                </form>
+            }
+            else { <span class="workspace-switcher__copy"><strong>@workspaceName</strong><span>@planName · @roleName</span></span> }
             <svg class="workspace-switcher__chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
         </div>
 
-        <div class="side-label">Çalışma alanı</div>
-        <nav class="side-nav" aria-label="Uygulama menüsü">
-            <NavLink href="/uygulama/baslangic"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 1.65 6.35L20 11l-6.35 1.65L12 19l-1.65-6.35L4 11l6.35-1.65L12 3Z" /></svg></span><span>Hızlı başlangıç</span></NavLink>
-            <NavLink href="/uygulama" Match="NavLinkMatch.All"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></span><span>Kontrol merkezi</span></NavLink>
-            <NavLink href="/uygulama/strateji"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17c3-1 4-8 7-8s3 4 5 3 2-3 4-4" /><path d="M4 20h16" /></svg></span><span>Strateji laboratuvarı</span></NavLink>
-            <NavLink href="/uygulama/sinyaller"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="8" /><path d="M12 4v2M20 12h-2M12 20v-2M4 12h2" /></svg></span><span>Sinyal hunisi</span></NavLink>
-            <NavLink href="/uygulama/coin-evreni"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M9.5 8.5h5M9.5 12h5M9.5 15.5h5M12 4v16" /></svg></span><span>Coin evreni</span></NavLink>
+        <div class="side-label">Başlangıç</div>
+        <nav class="side-nav" aria-label="Başlangıç menüsü">
+            <NavLink href="/uygulama" Match="NavLinkMatch.All"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></span><span>Genel bakış</span></NavLink>
+            <NavLink href="/uygulama/strateji"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17c3-1 4-8 7-8s3 4 5 3 2-3 4-4" /><path d="M4 20h16" /></svg></span><span>Strateji</span></NavLink>
+            <NavLink href="/uygulama/baslangic"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5a8 8 0 1 0 8 0" /><path d="M12 3v9" /></svg></span><span>Sanal deneme</span></NavLink>
+        </nav>
+        <div class="side-label">Takip</div>
+        <nav class="side-nav" aria-label="Takip menüsü">
+            <NavLink href="/uygulama/alarmlar"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 17h12l-1.5-2V10a4.5 4.5 0 0 0-9 0v5zM10 20h4M12 3v2" /></svg></span><span>Fiyat alarmları</span></NavLink>
+            <NavLink href="/uygulama/sinyaller"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><circle cx="12" cy="12" r="8" /><path d="M12 4v2M20 12h-2M12 20v-2M4 12h2" /></svg></span><span>Sinyaller</span></NavLink>
             <NavLink href="/uygulama/islemler"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h13" /><path d="m14 5 3 3-3 3" /><path d="M20 16H7" /><path d="m10 13-3 3 3 3" /></svg></span><span>İşlemler</span></NavLink>
+            <NavLink href="/uygulama/toplam-risk"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V9h4v11M10 20V4h4v16M16 20v-7h4v7" /></svg></span><span>Toplam risk</span></NavLink>
             <NavLink href="/uygulama/raporlar"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z" /><path d="M14 4v4h4M9 12h6M9 16h6" /></svg></span><span>Raporlar</span></NavLink>
             <NavLink href="/uygulama/bildirimler"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 17h11l-1.2-1.7V11a4.3 4.3 0 0 0-8.6 0v4.3z" /><path d="M10 19a2.2 2.2 0 0 0 4 0" /></svg></span><span>Bildirimler</span></NavLink>
         </nav>
+        <details class="side-analysis" open="@IsAnalysisPage">
+            <summary>İleri araçlar</summary>
+            <nav class="side-nav" aria-label="İleri araçlar menüsü">
+            <NavLink href="/uygulama/akis"><span class="nav-glyph" aria-hidden="true">⇄</span><span>Alım–satım akışı</span></NavLink>
+            <NavLink href="/uygulama/kayitlar"><span class="nav-glyph" aria-hidden="true">▤</span><span>Kayıtlı oturumlar</span></NavLink>
+            <NavLink href="/uygulama/coin-evreni"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /><path d="M9.5 8.5h5M9.5 12h5M9.5 15.5h5M12 4v16" /></svg></span><span>İşlem çiftleri</span></NavLink>
+            <NavLink href="/uygulama/borsa-baglantilari"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 7h14v10H5z" /><path d="M8 11h8M8 14h5" /><path d="M9 7V5h6v2" /></svg></span><span>Borsa bağlantıları</span></NavLink>
+            </nav>
+        </details>
         <div class="side-label">Hesap</div>
         <nav class="side-nav" aria-label="Hesap menüsü">
             <NavLink href="/uygulama/abonelik"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 7 9-7 9-7-9 7-9Z" /><path d="m8.5 12 3.5-4.5 3.5 4.5-3.5 4.5z" /></svg></span><span>Abonelik</span></NavLink>
             <NavLink href="/uygulama/ekip"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="9" r="3" /><path d="M3.5 19c.6-3 2.4-4.5 5.5-4.5s4.9 1.5 5.5 4.5" /><circle cx="17" cy="8" r="2.5" /><path d="M15 14.8c2.5-.1 4.2 1.3 4.8 3.8" /></svg></span><span>Ekip</span></NavLink>
+            <NavLink href="/uygulama/faaliyetler"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h12v16H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></svg></span><span>Faaliyetler</span></NavLink>
+            <NavLink href="/uygulama/sistem-sagligi"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 13h4l2-6 4 11 2-5h4" /><path d="M4 5v14h16" /></svg></span><span>Sistem sağlığı</span></NavLink>
             <NavLink href="/uygulama/ayarlar"><span class="nav-glyph" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" /><path d="m19 13 .1-1-.1-1 1.7-1.2-1.7-3-2 .8a8 8 0 0 0-1.7-1L15 4.5h-3.5l-.3 2.1a8 8 0 0 0-1.7 1l-2-.8-1.7 3L7.5 11l-.1 1 .1 1-1.7 1.2 1.7 3 2-.8a8 8 0 0 0 1.7 1l.3 2.1H15l.3-2.1a8 8 0 0 0 1.7-1l2 .8 1.7-3z" /></svg></span><span>Ayarlar</span></NavLink>
         </nav>
         <div class="side-account">
-            <div class="side-account__status"><span class="status-dot" aria-hidden="true"></span><span>Paper sınırı açık</span></div>
+            <div class="side-account__status"><span class="status-dot" aria-hidden="true"></span><span>Sanal deneme</span></div>
             <strong>Gerçek emirler kapalı</strong>
-            <span>Önce doğrula, sonra karar ver.</span>
+            <a href="/demo">Eğitim demosunu aç →</a>
+            <form class="workspace-signout" action="/Account/Logout" method="post"><AntiforgeryToken /><input type="hidden" name="returnUrl" value="giris" /><button class="button" type="submit">Çıkış yap</button></form>
         </div>
     </aside>
     <header class="app-topbar">
         <a class="app-mobile-brand" href="/" aria-label="Alpheon ana sayfa"><span class="brand-mark" aria-hidden="true"></span><strong>Alpheon</strong></a>
-        <div class="app-topbar__title"><span class="app-topbar__section">Paper çalışma alanı</span><strong>Alpheon araştırma alanı</strong><span>@DateTime.Now.ToString("dd.MM.yyyy")</span></div>
-        <div class="health-island" title="Paper sınırı açık"><span class="status-dot" aria-hidden="true"></span><span>Paper sınırı açık</span></div>
+        <div class="app-topbar__title"><span class="app-topbar__section">Çalışma alanı / @workspaceName</span><strong>@CurrentPageLabel</strong></div>
+        <div class="app-topbar__end">
+            <a class="health-island" href="/uygulama/sistem-sagligi" title="Sistem sağlığını görüntüle"><span class="status-dot" aria-hidden="true"></span><span>Sanal deneme</span></a>
+            <details class="app-mobile-menu" @key="ReturnUrl">
+                <summary aria-controls="app-mobile-menu-nav"><span>Menü</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg></summary>
+                <nav id="app-mobile-menu-nav" aria-label="Tüm uygulama menüsü">
+                    @if (workspaceOptions.Count > 1)
+                    {
+                        <form class="mobile-workspace-form" action="/Account/SelectWorkspace" method="post"><AntiforgeryToken /><input type="hidden" name="returnUrl" value="@ReturnUrl" /><label><span>Çalışma alanı</span><select name="workspaceId" aria-label="Mobil çalışma alanı seç" onchange="this.form.requestSubmit()">@foreach (var item in workspaceOptions) { <option value="@item.Id" selected="@(item.Id == activeWorkspaceId)">@item.Name</option> }</select></label></form>
+                    }
+                    <span>Başlangıç</span>
+                    <a href="/uygulama">Genel bakış</a><a href="/uygulama/strateji">Strateji</a><a href="/uygulama/baslangic">Sanal deneme</a>
+                    <span>Takip</span>
+                    <a href="/uygulama/alarmlar">Fiyat alarmları</a><a href="/uygulama/sinyaller">Sinyaller</a><a href="/uygulama/islemler">İşlemler</a><a href="/uygulama/toplam-risk">Toplam risk</a><a href="/uygulama/raporlar">Raporlar</a><a href="/uygulama/bildirimler">Bildirimler</a>
+                    <span>İleri araçlar</span>
+                    <a href="/uygulama/akis">Alım–satım akışı</a><a href="/uygulama/kayitlar">Kayıtlı oturumlar</a><a href="/uygulama/coin-evreni">İşlem çiftleri</a><a href="/uygulama/borsa-baglantilari">Borsa bağlantıları</a>
+                    <span>Hesap</span>
+                    <a href="/uygulama/abonelik" aria-label="Abonelik">Abonelik</a><a href="/uygulama/ekip" aria-label="Ekip">Ekip</a><a href="/uygulama/faaliyetler" aria-label="Faaliyetler">Faaliyetler</a><a href="/uygulama/sistem-sagligi" aria-label="Sistem sağlığı">Sistem sağlığı</a><a href="/uygulama/ayarlar" aria-label="Ayarlar">Ayarlar</a>
+                    <form class="mobile-workspace-form" action="/Account/Logout" method="post"><AntiforgeryToken /><input type="hidden" name="returnUrl" value="giris" /><button class="button" type="submit">Çıkış yap</button></form>
+                </nav>
+            </details>
+        </div>
     </header>
     <main class="app-main" id="app-main">@Body</main>
     <nav class="app-bottom-nav" aria-label="Mobil uygulama menüsü">
-        <NavLink href="/uygulama" Match="NavLinkMatch.All"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></span><small>Merkez</small></NavLink>
+        <NavLink href="/uygulama" Match="NavLinkMatch.All"><span aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg></span><small>Genel</small></NavLink>
         <NavLink href="/uygulama/strateji"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17c3-1 4-8 7-8s3 4 5 3 2-3 4-4" /><path d="M4 20h16" /></svg></span><small>Strateji</small></NavLink>
         <NavLink href="/uygulama/islemler"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h13" /><path d="m14 5 3 3-3 3" /><path d="M20 16H7" /><path d="m10 13-3 3 3 3" /></svg></span><small>İşlemler</small></NavLink>
         <NavLink href="/uygulama/raporlar"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z" /><path d="M14 4v4h4M9 12h6M9 16h6" /></svg></span><small>Raporlar</small></NavLink>
         <NavLink href="/uygulama/abonelik"><span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 3 7 9-7 9-7-9 7-9Z" /><path d="m8.5 12 3.5-4.5 3.5 4.5-3.5 4.5z" /></svg></span><small>Plan</small></NavLink>
     </nav>
 </div>
+
+@code {
+    private string workspaceName = "Çalışma alanı hazırlanıyor";
+    private string planName = "Paper";
+    private string roleName = "Üye";
+    private Guid activeWorkspaceId;
+    private IReadOnlyList<WorkspaceSummary> workspaceOptions = [];
+    private string CurrentPageLabel
+    {
+        get
+        {
+            var path = Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+            return path switch
+            {
+                "uygulama" => "Genel bakış",
+                "uygulama/akis" => "Alım–satım akışı",
+                "uygulama/kayitlar" => "Kayıtlı oturumlar",
+                "uygulama/alarmlar" => "Fiyat alarmları",
+                "uygulama/baslangic" => "Sanal deneme",
+                "uygulama/strateji" => "Strateji",
+                "uygulama/sinyaller" => "Sinyaller",
+                "uygulama/coin-evreni" => "İşlem çiftleri",
+                "uygulama/borsa-baglantilari" => "Borsa bağlantıları",
+                "uygulama/islemler" => "İşlemler",
+                "uygulama/toplam-risk" => "Toplam risk",
+                "uygulama/raporlar" => "Raporlar",
+                "uygulama/bildirimler" => "Bildirimler",
+                "uygulama/abonelik" => "Abonelik",
+                "uygulama/ekip" => "Ekip",
+                "uygulama/faaliyetler" => "Faaliyetler",
+                "uygulama/sistem-sagligi" => "Sistem sağlığı",
+                "uygulama/ayarlar" => "Ayarlar",
+                _ => "Alpheon"
+            };
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var context = await WorkspaceContext.RequireAsync();
+        workspaceName = context.WorkspaceName;
+        activeWorkspaceId = context.WorkspaceId;
+        workspaceOptions = await Workspaces.ListAsync(context.UserId);
+        roleName = context.Role switch
+        {
+            WorkspaceRole.Owner => "Sahip",
+            WorkspaceRole.Admin => "Yönetici",
+            WorkspaceRole.Analyst => "Analist",
+            WorkspaceRole.Viewer => "İzleyici",
+            _ => "Üye"
+        };
+        var billing = await Billing.GetAsync(context.WorkspaceId, context.UserId);
+        planName = billing.CurrentPlanName;
+    }
+
+    private bool IsAnalysisPage => new[] { "uygulama/akis", "uygulama/kayitlar", "uygulama/coin-evreni", "uygulama/borsa-baglantilari" }.Contains(Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/'));
+
+    private string ReturnUrl => new Uri(Navigation.Uri).PathAndQuery;
+
+}

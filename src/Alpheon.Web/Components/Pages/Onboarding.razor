@@ -1,13 +1,289 @@
 @page "/uygulama/baslangic"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
 @inject IEngineClient Engine
-<PageTitle>Alpheon — Hızlı başlangıç</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Hızlı başlangıç</p><h1>Paper çalışma alanını güvenle kur.</h1><p>Gerçek para riske atmadan hedefini ve risk profilini üç adımda belirle.</p></div><span class="badge">@step / 3</span></div>
-<article class="surface onboarding-panel">
-@if(step==1){<div class="surface-head"><div><h2>Ne doğrulamak istiyorsun?</h2><p>Bu seçim rapor önceliğini düzenler.</p></div></div><div class="choice-grid">@foreach(var choice in choices){<button class="choice-card" type="button" aria-pressed="@(selected==choice.title)" @onclick="()=>selected=choice.title"><strong>@choice.title</strong><span>@choice.copy</span></button>}</div>}
-else if(step==2){<div class="surface-head"><div><h2>Risk sınırlarını onayla.</h2><p>Bu değerler güvenlik profilinin zorunlu sınırlarıdır.</p></div></div><div class="settings-list"><div class="settings-row"><div><h3>İşlem başına risk</h3><p>Bir stop olduğunda hedeflenen azami kayıp</p></div><strong class="tabular">%1,00</strong></div><div class="settings-row"><div><h3>Toplam açık risk</h3><p>En fazla iki eş zamanlı pozisyon</p></div><strong class="tabular">%2,00</strong></div><div class="settings-row"><div><h3>Gerçek emir</h3><p>Bu SaaS sürümünde açılamaz</p></div><span class="badge badge--bad">Kapalı</span></div></div>}
-else{<div class="surface-head"><div><h2>Çalışma alanın hazır.</h2><p>Motoru başlatıp ilk kapanmış 1H değerlendirmesini bekleyebilirsiniz.</p></div></div><div class="gate-list"><div class="gate-row"><span>1H kapanmış giriş sinyali</span><span class="gate-icon" data-pass="true"></span></div><div class="gate-row"><span>4H kapanmış piyasa rejimi</span><span class="gate-icon" data-pass="true"></span></div><div class="gate-row"><span>Dinamik likit coin evreni</span><span class="gate-icon" data-pass="true"></span></div><div class="gate-row"><span>Gerçek emir gönderimi</span><span class="badge badge--bad">Kapalı</span></div></div>@if(message is not null){<p class="@(succeeded?"positive":"negative")">@message</p>}}
-<div class="onboarding-actions">@if(step>1){<button class="button button--ghost" @onclick="()=>step--">Geri</button>}@if(step<3){<button class="button" @onclick="()=>step++">Devam et</button>}else{<button class="button" @onclick="StartAsync">Paper motorunu başlat</button><a class="button button--ghost" href="/uygulama">Kontrol merkezine git</a>}</div></article>
-@code { private int step=1;private string selected="Maliyet sonrası istikrar";private string? message;private bool succeeded;private readonly (string title,string copy)[] choices=[("Maliyet sonrası istikrar","Getiri, drawdown ve profit factor dengesi"),("Daha seçici sinyaller","Az ama daha yüksek kalite adayları"),("Strateji karşılaştırması","1H+4H adayını 4H kontrolle kıyasla")];private async Task StartAsync(){var result=await Engine.SendCommandAsync("start");succeeded=result.Succeeded;message=result.Message;} }
+@inject IStrategyOperationsService Operations
+@inject IWorkspaceExecutionContextAccessor Execution
+@inject ILogger<Onboarding> Logger
+
+<PageTitle>Alpheon — Sanal deneme</PageTitle>
+
+<section class="engine-page" aria-labelledby="engine-page-title">
+    <header class="engine-page__head">
+        <div>
+            <h1 id="engine-page-title">Sanal deneme</h1>
+            <p>Sanal para ile çalışan stratejinin durumunu gör ve gerektiğinde durdur.</p>
+        </div>
+        <a class="engine-page__back" href="/uygulama">
+            Genel bakış
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+        </a>
+    </header>
+
+    @if (loading)
+    {
+        <div class="page-loading"><span>Deneme durumu okunuyor…</span></div>
+    }
+    else
+    {
+        <section class="engine-command-deck" aria-label="Motor durumu ve kontrolleri">
+            <article class="engine-status" data-state="@StatusTone">
+                <div class="engine-status__topline">
+                    <span class="engine-status__badge">
+                        <span class="engine-status__signal" aria-hidden="true"></span>
+                        @StatusEyebrow
+                    </span>
+                    <span class="engine-status__mode">@(statusAvailable ? $"{RunningCount} çalışan · {PausedCount} duraklatılmış" : "Durum okunamadı")</span>
+                </div>
+                <div class="engine-status__copy">
+                    <span class="engine-status__kicker">Şu an</span>
+                    <h2>@StatusTitle</h2>
+                    <p>@StatusDescription</p>
+                </div>
+                <dl class="engine-facts">
+                    <div><dt>Son güncelleme</dt><dd>@Formatters.DateTime(health?.Heartbeat?.UpdatedAt)</dd></div>
+                    <div><dt>Piyasa verisi bağlantısı</dt><dd>@ConnectionLabel</dd></div>
+                    <div><dt>Hazırlanan deneme</dt><dd>@(statusAvailable ? activeDeployments.Count(x => x.State is DeploymentState.Ready or DeploymentState.Starting).ToString() : "—")</dd></div>
+                </dl>
+                @if (statusAvailable && activeDeployments.Length > 0)
+                {
+                    <details class="progressive-panel"><summary>Denemelerin durumunu göster</summary><div class="progressive-panel__body">@foreach (var item in activeDeployments) { <p><strong>@item.Name</strong><br />@(item.Mode == DeploymentMode.Paper ? "Sanal deneme" : item.Mode == DeploymentMode.Testnet ? "Borsa test hesabı" : "Canlı ortam") · @TradingPresentation.Deployment(item.State)</p> }</div></details>
+                }
+            </article>
+
+            <article class="engine-controls">
+                <div class="engine-controls__head">
+                    <span class="engine-controls__icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><path d="M12 2v10" /><path d="M6.3 5.3a8 8 0 1 0 11.4 0" /></svg>
+                    </span>
+                    <div><p class="eyebrow">Başlatma ve durdurma</p><h2>Denemeyi yönet</h2></div>
+                </div>
+                <p class="engine-controls__copy">Başlamak için bir strateji hazırla ve geçmiş verilerle test et. Test kontrolleri geçince aynı ayarlarla sanal deneme hazırlayabilirsin.</p>
+                <div class="engine-controls__actions">
+                    <a class="button engine-controls__primary" href="/uygulama/strateji">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7Z" /></svg>
+                        Strateji hazırla
+                    </a>
+                    <div class="engine-controls__secondary">
+                        @if (!emergencyStopArmed)
+                        {
+                            <button @ref="emergencyArmButton" class="button engine-button--danger" type="button" @onclick="ArmEmergencyStop" disabled="@(busy || activeDeployments.Length == 0)">Acil durdurmayı hazırla</button>
+                        }
+                        else
+                        {
+                            <div class="engine-stop-confirm" role="alert"><strong>Bu çalışma alanındaki sanal denemeler ve borsa test denemeleri durdurulacak.</strong><span>Hazır, çalışan ve duraklatılmış tüm denemeler durur; yeni işlem açılmaz. Sonuç faaliyet geçmişine kaydedilir.</span><div><button @ref="emergencyConfirmButton" class="button engine-button--danger" type="button" @onclick="EmergencyStopAsync" disabled="@busy">@(busy ? "Durduruluyor…" : "Evet, durdur")</button><button class="button button--ghost" type="button" @onclick="DisarmEmergencyStop" disabled="@busy">Vazgeç</button></div></div>
+                        }
+                    </div>
+                </div>
+                <button class="button button--ghost" type="button" @onclick="RefreshAsync" disabled="@busy">@(busy ? "Yenileniyor…" : "Durumu yenile")</button>
+                @if (message is not null)
+                {
+                    <div class="engine-command-result" role="status" data-success="@succeeded.ToString().ToLowerInvariant()">
+                        <strong>@(succeeded ? "İşlem tamamlandı" : "İşlem tamamlanamadı")</strong>
+                        <span>@message</span>
+                        @if (!succeeded)
+                        {
+                            <button class="button button--ghost" type="button" @onclick="RefreshAsync" disabled="@busy">@(busy ? "Okunuyor…" : "Durumu yeniden oku")</button>
+                        }
+                    </div>
+                }
+            </article>
+        </section>
+
+        <section class="risk-console" aria-labelledby="risk-console-title">
+            <div class="risk-console__intro">
+                <div>
+                    <h2 id="risk-console-title">Ayarları değiştirmek mi istiyorsun?</h2>
+                    <p>Risk, coin veya kâr alma ayarlarını değiştirince yeni bir sürüm kaydedilir ve geçmiş verilerle yeniden test edilir. Eski test sonuçların ve işlem geçmişin korunur.</p>
+                </div>
+            </div>
+            <div class="risk-console__footer">
+                <a class="button button--ghost" href="/uygulama/strateji">Stratejiyi düzenle</a>
+            </div>
+        </section>
+
+        <aside class="engine-safety">
+            <span class="engine-safety__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 2.9 8.1 7 10 4.1-1.9 7-5.4 7-10V6Z" /><path d="m9 12 2 2 4-4" /></svg>
+            </span>
+            <div class="engine-safety__copy">
+                <p class="eyebrow">Güvenlik sınırı</p>
+                <h2>Gerçek emir gönderimi kapalı</h2>
+                <p>Sanal denemeler gerçek para kullanmaz. Borsanın test hesabını bağlamak ayrı bir kurulumdur ve gerçek hesapta işlem açmaz.</p>
+            </div>
+            <a href="/uygulama/borsa-baglantilari">Borsa test hesabı hakkında <span aria-hidden="true">→</span></a>
+        </aside>
+        <details class="progressive-panel"><summary>Sanal deneme nasıl çalışır?</summary><div class="progressive-panel__body">
+        <section class="engine-flow" aria-labelledby="engine-flow-title">
+            <div class="engine-section-head">
+                <div><p class="eyebrow">İşlem akışı</p><h2 id="engine-flow-title">Sanal deneme ne yapar?</h2></div>
+                <p>Her yeni fiyat mumu kapandığında aynı üç adımı sırayla uygular.</p>
+            </div>
+            <div class="engine-flow__frame">
+                <ol>
+                    <li><span class="engine-flow__number">01</span><div><strong>Piyasa verisini okur</strong><p>Yalnızca tamamlanmış fiyat mumlarını kullanır.</p></div></li>
+                    <li><span class="engine-flow__number">02</span><div><strong>İşlem koşullarını değerlendirir</strong><p>Eğilim, risk, işlem hacmi ve masraf kontrollerinden geçirir.</p></div></li>
+                    <li><span class="engine-flow__number">03</span><div><strong>Sonuçları işlem geçmişine kaydeder</strong><p>Kararları, sanal işlemleri ve masrafları ayrı ayrı kaydeder.</p></div></li>
+                </ol>
+            </div>
+        </section>
+        </div></details>
+    }
+</section>
+
+@code {
+    private static readonly DeploymentState[] ActiveStates =
+    [
+        DeploymentState.Ready,
+        DeploymentState.Starting,
+        DeploymentState.Running,
+        DeploymentState.Paused
+    ];
+
+    private BotHealthDto? health;
+    private IReadOnlyList<DeploymentSummary> deployments = [];
+    private DeploymentSummary[] activeDeployments = [];
+    private bool loading = true;
+    private bool statusAvailable;
+    private bool busy;
+    private bool succeeded;
+    private bool emergencyStopArmed;
+    private bool emergencyFocusPending;
+    private string? message;
+    private ElementReference emergencyArmButton;
+    private ElementReference emergencyConfirmButton;
+
+    private bool HeartbeatHealthy =>
+        health?.Heartbeat?.Status == "HEALTHY" && health.Heartbeat.AgeSeconds < 180;
+    private int RunningCount => activeDeployments.Count(x => x.State == DeploymentState.Running);
+    private int PausedCount => activeDeployments.Count(x => x.State == DeploymentState.Paused);
+    private bool IsRunning => statusAvailable && RunningCount > 0 && HeartbeatHealthy;
+    private string StatusTone => IsRunning ? "healthy" : !statusAvailable || RunningCount > 0 ? "offline" : "stopped";
+    private string StatusEyebrow => !statusAvailable ? "Durum bilinmiyor" : IsRunning ? "Deneme çalışıyor" : RunningCount > 0 ? "Güncel durum bekleniyor" : "Çalışan deneme yok";
+    private string StatusTitle => !statusAvailable ? "Deneme durumu okunamadı." : IsRunning ? "Denemen çalışıyor." : RunningCount > 0 ? "Çalışma durumu doğrulanamıyor." : PausedCount == activeDeployments.Length && PausedCount > 0 ? "Denemeler duraklatılmış." : activeDeployments.Length > 0 ? "Denemeler başlatılmayı bekliyor." : "İlk sanal denemeni hazırla.";
+    private string StatusDescription => !statusAvailable
+        ? "Bağlantını kontrol et ve durumu yenile. Denemelerin çalışıp çalışmadığı şu anda bilinmiyor."
+        : IsRunning ? "Strateji, seçilen zaman aralığının fiyat verisi tamamlandığında karar verir. Her an yeni işlem oluşması beklenmez."
+        : RunningCount > 0 ? "Çalışıyor olarak kayıtlı bir deneme var; ancak sistemden güncel durum alınamıyor. Sistem sağlığını kontrol et."
+        : PausedCount > 0 ? "Duraklatılan denemeler yeni işlem açmaz. Stratejilerim ve testlerim bölümünden durumlarını inceleyebilirsin."
+        : "Strateji sayfasında bir yaklaşım seç, test et ve sanal denemeni hazırla.";
+    private string ConnectionLabel => health?.Heartbeat?.ConnectionStatus?.ToUpperInvariant() switch
+    {
+        "CONNECTED" => "Bağlı",
+        "ERROR" => "Hata",
+        "DISCONNECTED" => "Bağlantı kesildi",
+        "CONNECTING" => "Bağlanıyor",
+        "RECONNECTING" => "Yeniden bağlanıyor",
+        null => "Bilinmiyor",
+        var value => value
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await ReloadAsync();
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Sanal deneme durumu ilk yüklemede okunamadı.");
+            statusAvailable = false;
+            succeeded = false;
+            message = "Sanal deneme durumu şu anda okunamadı. Bağlantınızı kontrol edip yeniden deneyin; gerçek emir gönderilmedi.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!emergencyFocusPending)
+            return;
+
+        emergencyFocusPending = false;
+        await (emergencyStopArmed ? emergencyConfirmButton : emergencyArmButton).FocusAsync();
+    }
+
+    private void ArmEmergencyStop()
+    {
+        emergencyStopArmed = true;
+        emergencyFocusPending = true;
+    }
+
+    private void DisarmEmergencyStop()
+    {
+        emergencyStopArmed = false;
+        emergencyFocusPending = true;
+    }
+
+    private async Task ReloadAsync()
+    {
+        var execution = await Execution.RequireAsync();
+        var healthTask = Engine.GetStatusAsync();
+        var deploymentsTask = Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+        await Task.WhenAll(healthTask, deploymentsTask);
+        health = await healthTask;
+        deployments = await deploymentsTask;
+        activeDeployments = deployments.Where(x => ActiveStates.Contains(x.State)).ToArray();
+        statusAvailable = true;
+    }
+
+    private async Task EmergencyStopAsync()
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            var execution = await Execution.RequireAsync();
+            var count = await Operations.EmergencyStopAsync(
+                execution.WorkspaceId,
+                execution.UserId,
+                "Motor yönetimi ekranından kullanıcı acil durdurması");
+            succeeded = true;
+            message = $"{count} deneme için yeni işlem üretimi durduruldu.";
+            await ReloadAsync();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or UnauthorizedAccessException)
+        {
+            succeeded = false;
+            message = exception.Message;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Paper deployment acil durdurma işlemi beklenmeyen bir hatayla tamamlanamadı.");
+            succeeded = false;
+            message = "Acil durdurma sonucu doğrulanamadı. Sistem sağlığı ekranından denemelerin durumunu hemen kontrol et; sorun sürerse destek al.";
+        }
+        finally
+        {
+            busy = false;
+            emergencyStopArmed = false;
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            await ReloadAsync();
+            succeeded = true;
+            message = "Sanal deneme durumu güncellendi.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Sanal deneme durumu yeniden okunamadı.");
+            statusAvailable = false;
+            succeeded = false;
+            message = "Sanal deneme durumu hâlâ okunamıyor. Bağlantınızı kontrol edip yeniden deneyin; gerçek emir gönderilmedi.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

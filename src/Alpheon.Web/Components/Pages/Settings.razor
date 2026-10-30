@@ -1,5 +1,603 @@
 @page "/uygulama/ayarlar"
 @layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
+@implements IAsyncDisposable
+@using Microsoft.AspNetCore.Identity
+@using Alpheon.Infrastructure.Persistence
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ITelegramIntegrationService Telegram
+@inject ITradingViewIntegrationService TradingView
+@inject IStrategyCatalogService Strategies
+@inject NavigationManager Navigation
+@inject IWorkspaceApiTokenService ApiTokens
+@inject IEntitlementService Entitlements
+@inject AuthenticationStateProvider AuthenticationState
+@inject UserManager<ApplicationUser> UserManager
+@inject ILogger<Settings> Logger
+
 <PageTitle>Alpheon — Ayarlar</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Ayarlar</p><h1>Çalışma alanını kendine göre düzenle.</h1><p>Hesap, saat dilimi, veri ve güvenlik tercihleri.</p></div></div><div class="workspace-grid"><article class="surface surface--wide"><div class="surface-head"><div><h2>Genel tercihler</h2><p>Yerel görünüm ve raporlama</p></div></div><div class="settings-list"><div class="settings-row"><div><h3>Saat dilimi</h3><p>Tüm ekranlarda tarih ve saat dönüşümü</p></div><strong>Europe/Istanbul</strong></div><div class="settings-row"><div><h3>Tarih biçimi</h3><p>Raporlarda ve işlem listelerinde</p></div><strong class="tabular">30.08.2026</strong></div><div class="settings-row"><div><h3>Gerçek emirler</h3><p>Bu sürümde değiştirilemez</p></div><span class="badge badge--bad">Devre dışı</span></div></div></article><article class="surface"><div class="surface-head"><div><h2>Telegram</h2><p>Ortam değişkenleriyle korunur</p></div></div><div class="empty-state"><div><strong>Bağlantı bekleniyor.</strong>Token ve chat kimliğini sunucu secret store’unda tanımlayın.</div></div></article><article class="surface"><div class="surface-head"><div><h2>Hesap güvenliği</h2><p>Şifre, passkey ve iki adımlı doğrulama</p></div><a class="button button--ghost" href="/Account/Manage">Yönet</a></div></article></div>
+
+<section class="settings-page" aria-labelledby="settings-title">
+    <header class="settings-hero">
+        <div><h1 id="settings-title">Ayarlar</h1><p>Telegram bildirimlerini bağla ve hesap güvenliğini yönet. Diğer bağlantıları ihtiyaç duyduğunda aç.</p></div>
+        <span class="settings-hero__seal"><span aria-hidden="true"></span> Gerçek emirler kapalı</span>
+    </header>
+
+    @if (loading) { <div class="page-loading"><span>Ayarlar okunuyor…</span></div> }
+    else
+    {
+        <div class="settings-layout">
+            <article class="settings-card settings-card--telegram">
+                <div class="settings-card__head">
+                    <span class="settings-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m21 4-3 16-6-4-3 3 1-5 8-7-10 6-5-2Z" /></svg></span>
+                    <div><p class="eyebrow">Bildirim kanalı</p><h2>Telegram</h2></div>
+                    <span class="connection-pill" data-connected="@IsConnected">@StatusLabel</span>
+                </div>
+
+                <div class="telegram-state" data-connected="@IsConnected">
+                    <strong>@StatusTitle</strong>
+                    <p>@StatusDescription</p>
+                </div>
+                @if (!CanManageWorkspace) { <p class="privacy-note">Telegram bağlantısını yalnız çalışma alanı sahibi veya yöneticisi değiştirebilir. Mevcut bağlantı durumunu görüntüleyebilirsiniz.</p> }
+
+                @if (CanManageWorkspace && link is not null && status?.RequiresConfirmation != true)
+                {
+                    <div class="telegram-connect-panel">
+                        <span class="telegram-connect-panel__step">1</span>
+                        <div><strong>Telegram’da Alpheon botunu açın</strong><p>Bağlantı kodunuz tek kullanımlıktır ve @FormatDate(link.ExpiresAt) tarihinde sona erer.</p></div>
+                        <a class="button" href="@link.DeepLink" target="_blank" rel="noopener">Telegram’da devam et <span aria-hidden="true">↗</span></a>
+                    </div>
+                    <p class="privacy-note">Bot tokenı, chat ID veya teknik ayar girmeniz gerekmez. Telegram hesabınız siz web ekranında onay vermeden bağlanmaz.</p>
+                }
+
+                @if (status?.RequiresConfirmation == true)
+                {
+                    <div class="telegram-account">
+                        <span class="telegram-account__avatar" aria-hidden="true">@AccountInitial</span>
+                        <div><span>Bağlanmak isteyen hesap</span><strong>@AccountName</strong>@if (!string.IsNullOrWhiteSpace(status.Username)) { <small>@@@status.Username</small> }</div>
+                        <button class="button" type="button" @onclick="ConfirmAsync" disabled="@(!CanManageWorkspace || busy)">Bu hesabı bağla</button>
+                    </div>
+                }
+                else if (HasConnection)
+                {
+                    <dl class="connection-details">
+                        <div><dt>Bağlı hesap</dt><dd>@AccountName</dd></div>
+                        <div><dt>Son doğrulama</dt><dd>@FormatDate(status?.LastVerifiedAt)</dd></div>
+                        <div><dt>Son başarılı gönderim</dt><dd>@FormatDate(status?.LastSuccessfulDeliveryAt)</dd></div>
+                        @if (status?.LastFailureAt is not null) { <div><dt>Son gönderim sorunu</dt><dd>@FormatDate(status.LastFailureAt) · @TelegramFailureLabel(status.LastErrorCode)</dd></div> }
+                    </dl>
+                }
+
+                <div class="settings-card__actions">
+                    <a class="button button--ghost" href="/uygulama/bildirimler">Bildirim tercihleri</a>
+                    @if (!HasConnection && link is null)
+                    {
+                        <button class="button" type="button" @onclick="CreateLinkAsync" disabled="@(!CanManageWorkspace || busy)">Telegram’a bağlan</button>
+                    }
+                    else if (status?.RequiresConfirmation == true)
+                    {
+                        <button class="button button--ghost" type="button" @onclick="RefreshAsync" disabled="@busy">Durumu yenile</button>
+                    }
+                    else if (IsConnected)
+                    {
+                        <button class="button" type="button" @onclick="TestAsync" disabled="@(!CanManageWorkspace || busy)">Test mesajı gönder</button>
+                        <button class="button button--ghost" type="button" @onclick="RefreshAsync" disabled="@busy">Durumu yenile</button>
+                        <button class="button button--ghost" type="button" @onclick="CreateLinkAsync" disabled="@(!CanManageWorkspace || busy)">Yeniden bağla</button>
+                        <button class="button button--danger" type="button" @onclick="DisconnectAsync" disabled="@(!CanManageWorkspace || busy)">Bağlantıyı kaldır</button>
+                    }
+                    else if (link is not null)
+                    {
+                        <button class="button button--ghost" type="button" @onclick="RefreshAsync" disabled="@busy">Durumu yenile</button>
+                    }
+                </div>
+                @if (testDeliveryId is not null)
+                {
+                    <p class="privacy-note" role="status">@TestDeliveryMessage</p>
+                }
+                @if (feedback is not null) { <div class="settings-feedback" data-success="@feedbackSucceeded.ToString().ToLowerInvariant()" role="status"><strong>@(feedbackSucceeded ? "İşlem tamamlandı" : "İşlem tamamlanamadı")</strong><span>@feedback</span></div> }
+            </article>
+
+            <article class="settings-card settings-card--security">
+                <div class="settings-card__head"><span class="settings-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.6 2.9 8.1 7 10 4.1-1.9 7-5.4 7-10V6Z" /><path d="M9 12h6" /><path d="M12 9v6" /></svg></span><div><p class="eyebrow">Hesap güvenliği</p><h2>İki aşamalı doğrulama</h2></div><span class="connection-pill" data-connected="@twoFactorEnabled.ToString().ToLowerInvariant()">@(twoFactorEnabled ? "Etkin" : "Gerekli")</span></div>
+                <div class="telegram-state" data-connected="@twoFactorEnabled.ToString().ToLowerInvariant()">
+                    <strong>@(twoFactorEnabled ? "Hesabın ikinci doğrulamayla korunuyor." : "Hesabını ikinci bir adımla koru.")</strong>
+                    <p>@(twoFactorEnabled ? "Girişte ve hassas işlemlerde telefonundaki doğrulama kodu istenir." : "Borsa test hesabını bağlamak için önce telefonundaki doğrulama uygulamasını etkinleştir.")</p>
+                </div>
+                <div class="settings-card__actions">
+                    <a class="button @(twoFactorEnabled ? "button--ghost" : null)" href="/Account/Manage/TwoFactorAuthentication">@(twoFactorEnabled ? "2FA ve kurtarma kodlarını yönet" : "İki aşamalı doğrulamayı etkinleştir")</a>
+                </div>
+            </article>
+        </div>
+
+        <h2 class="settings-section-title">İleri bağlantılar <span>İhtiyaç duyduğunda aç</span></h2>
+        <details class="progressive-panel" open="@(tradingViewFeedback is not null)"><summary>TradingView bağlantısı — dışarıdan sinyal almak için</summary><div class="progressive-panel__body">
+        <article class="settings-card tradingview-card">
+            <div class="settings-card__head">
+                <div><p class="eyebrow">Dış sinyal kaynağı</p><h2>TradingView</h2></div>
+                <span class="connection-pill" data-connected="@((tradingViewConnections.Count > 0).ToString().ToLowerInvariant())">@(tradingViewConnections.Count > 0 ? "Bağlı" : "Kurulmadı")</span>
+            </div>
+            <p>TradingView uyarılarını seçtiğiniz strateji sürümüne güvenli biçimde bağlayın. Gelen kayıtlar yalnızca gözlem sinyalidir; emir veya pozisyon üretmez.</p>
+            @if (strategyVersions.Count == 0)
+            {
+                <p class="settings-note">Önce Strateji Laboratuvarı’nda en az bir strateji sürümü oluşturun.</p>
+                <a class="button button--ghost" href="/uygulama/strateji">Strateji oluştur</a>
+            }
+            else
+            {
+                <div class="tradingview-form">
+                    <label>Bağlantı adı <input @bind="tradingViewName" maxlength="96" /></label>
+                    <label>Strateji sürümü
+                        <select @bind="selectedStrategyVersionId">
+                            @foreach (var version in strategyVersions) { <option value="@version.VersionId">@version.StrategyName · v@(version.VersionNumber)</option> }
+                        </select>
+                    </label>
+                    <button class="button" type="button" @onclick="CreateTradingViewAsync" disabled="@(busy || !tradingViewEntitled)">Bağlantı oluştur</button>
+                </div>
+                @if (!tradingViewEntitled) { <p class="settings-note">Yeni TradingView bağlantısı Profesyonel planla açılır. Mevcut bağlantılarınız plan değişiminde silinmez.</p><a class="button button--ghost" href="/uygulama/abonelik">Planları incele</a> }
+            }
+            @foreach (var connection in tradingViewConnections)
+            {
+                <div class="tradingview-connection">
+                    <div><strong>@connection.Name</strong><span>@connection.StrategyName · v@(connection.VersionNumber) · @TradingViewState(connection.State)</span></div>
+                    <button class="button button--danger" type="button" @onclick="() => RevokeTradingViewAsync(connection.Id)" disabled="@busy">Kaldır</button>
+                    <label>Webhook adresi<input readonly value="@WebhookUrl(connection.Id)" /></label>
+                    <label>TradingView mesaj şablonu<textarea readonly rows="9">@TradingViewAlertTemplate.Json</textarea></label>
+                </div>
+            }
+            <p class="privacy-note">TradingView hesabında iki aşamalı doğrulama açık olmalıdır. Bot tokenı veya gizli anahtar girmezsiniz; uyarı ekranına adresi ve hazır JSON şablonunu yapıştırıp yalnızca BUY, SELL ya da EXIT aksiyonunu seçersiniz.</p>
+            @if (tradingViewFeedback is not null) { <div class="settings-feedback" data-success="@tradingViewSucceeded.ToString().ToLowerInvariant()" role="status"><span>@tradingViewFeedback</span></div> }
+        </article>
+
+        </div></details>
+        @if (execution is not null && WorkspaceRolePermissions.CanManage(execution.Role))
+        {
+            <details class="progressive-panel" open="@(issuedApiToken is not null || apiFeedback is not null)"><summary>Geliştirici erişimi — raporları başka bir uygulamada okumak için</summary><div class="progressive-panel__body">
+            <article class="settings-card api-card">
+                <div class="settings-card__head">
+                    <div><p class="eyebrow">Güvenli veri erişimi</p><h2>Salt okunur dış API</h2></div>
+                    <span class="connection-pill" data-connected="@((ActiveApiTokenCount > 0).ToString().ToLowerInvariant())">@ActiveApiTokenCount etkin anahtar</span>
+                </div>
+                <p>Raporlama veya kendi paneliniz için strateji, backtest, deployment ve dış sinyal verilerini okuyun. Bu anahtarlarla emir verilemez, strateji değiştirilemez ve canlı mod açılamaz.</p>
+                <div class="api-token-form">
+                    <label>Anahtar adı<input @bind="apiTokenName" maxlength="96" /></label>
+                    <label>Geçerlilik<select @bind="apiLifetimeDays"><option value="30">30 gün</option><option value="90">90 gün</option><option value="365">1 yıl</option></select></label>
+                    <fieldset><legend>Okuma kapsamları</legend>
+                        <label><input type="checkbox" @bind="apiStrategies" /> Stratejiler</label>
+                        <label><input type="checkbox" @bind="apiReports" /> Backtest ve PDF</label>
+                        <label><input type="checkbox" @bind="apiDeployments" /> Deployment</label>
+                        <label><input type="checkbox" @bind="apiSignals" /> Dış sinyaller</label>
+                    </fieldset>
+                    <button class="button" type="button" @onclick="CreateApiTokenAsync" disabled="@(busy || !externalApiEntitled)">API anahtarı oluştur</button>
+                </div>
+                @if (!externalApiEntitled) { <p class="settings-note">Yeni dış API anahtarı Profesyonel planla açılır. Plan düşüşünde mevcut anahtar saklanır fakat veri erişimi durur.</p><a class="button button--ghost" href="/uygulama/abonelik">Planları incele</a> }
+                @if (apiTokens.Any(token => token.NeedsRotationAt(DateTimeOffset.UtcNow)))
+                {
+                    <div class="api-token-alert" role="status"><strong>Anahtar yenileme zamanı yaklaşıyor.</strong><span>14 gün içinde bitecek anahtar için yenisini oluşturun; istemcinizi yeni anahtara geçirdikten sonra eskisini kaldırın.</span></div>
+                }
+                @if (issuedApiToken is not null)
+                {
+                    <div class="api-token-issued" role="status">
+                        <strong>Bu anahtar yalnızca şimdi gösterilir.</strong>
+                        <p>Güvenli parola yöneticinize kopyalayın. Kaybederseniz görüntülenemez; yenisini oluşturup eskisini kaldırın.</p>
+                        <textarea readonly rows="3">@issuedApiToken</textarea>
+                        <button class="button button--ghost" type="button" @onclick="() => issuedApiToken = null">Kaydettim, ekrandan kaldır</button>
+                    </div>
+                }
+                @foreach (var token in apiTokens)
+                {
+                    <div class="api-token-row" data-expiring="@token.NeedsRotationAt(DateTimeOffset.UtcNow)" data-expired="@(!token.IsActiveAt(DateTimeOffset.UtcNow))">
+                        <div><strong>@token.Name</strong><span>@token.DisplayPrefix · @ApiScopeLabel(token.Scopes)</span><small>@ApiTokenStateLabel(token) · Yetkilendirilmiş istek: @token.AuthenticatedRequestCount.ToString("N0") · Son kullanım: @FormatDate(token.LastUsedAt) · Bitiş: @FormatDate(token.ExpiresAt)</small></div>
+                        <button class="button button--danger" type="button" @onclick="() => RevokeApiTokenAsync(token.Id)" disabled="@busy">Kaldır</button>
+                    </div>
+                }
+                <p class="privacy-note">İsteklerde anahtar URL'ye değil <code>Authorization: Bearer …</code> başlığına yazılır. Yanıtlar cache'lenmez ve anahtar bazında hız sınırına tabidir.</p>
+                @if (apiFeedback is not null) { <div class="settings-feedback" data-success="@apiSucceeded.ToString().ToLowerInvariant()" role="status"><span>@apiFeedback</span></div> }
+            </article>
+            </div></details>
+        }
+        <p class="settings-footnote">Tarihler İstanbul saatine göre GG/AA/YYYY biçiminde gösterilir. İşlem para birimini strateji oluştururken seçersin.</p>
+    }
+</section>
+
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private WorkspaceExecutionContext? execution;
+    private TelegramConnectionStatus? status;
+    private TelegramLinkResult? link;
+    private Task? pollingTask;
+    private Guid? testDeliveryId;
+    private TelegramTestDeliveryStatus? testDelivery;
+    private bool loading = true, busy, feedbackSucceeded;
+    private bool twoFactorEnabled;
+    private IReadOnlyList<TradingViewConnectionSummary> tradingViewConnections = [];
+    private IReadOnlyList<StrategyVersionOption> strategyVersions = [];
+    private Guid selectedStrategyVersionId;
+    private string tradingViewName = "Ana sinyal akışı";
+    private string? tradingViewFeedback;
+    private bool tradingViewSucceeded;
+    private bool tradingViewEntitled, externalApiEntitled;
+    private IReadOnlyList<WorkspaceApiTokenSummary> apiTokens = [];
+    private string apiTokenName = "Raporlama entegrasyonu";
+    private int apiLifetimeDays = 90;
+    private bool apiStrategies = true, apiReports = true, apiDeployments = true, apiSignals = true;
+    private string? issuedApiToken, apiFeedback;
+    private bool apiSucceeded;
+    private string? feedback;
+
+    private bool IsConnected => status?.State is "Active" or "MutedByPlan";
+    private bool CanManageWorkspace => execution is not null && WorkspaceRolePermissions.CanManage(execution.Role);
+    private int ActiveApiTokenCount => apiTokens.Count(token => token.IsActiveAt(DateTimeOffset.UtcNow));
+    private bool HasConnection => status?.State is not null and not "NotConnected" and not "Revoked";
+    private string AccountName => status?.DisplayName ?? (!string.IsNullOrWhiteSpace(status?.Username) ? $"@{status.Username}" : "Telegram hesabı");
+    private string AccountInitial => AccountName[..1].ToUpperInvariant();
+    private string StatusLabel => status?.State switch { "Active" => "Bağlı", "PendingConfirmation" => "Onay bekliyor", "MutedByPlan" => "Plan nedeniyle sessiz", "Error" => "Bağlantı hatası", _ when link is not null => "Telegram bekleniyor", _ => "Bağlı değil" };
+    private string StatusTitle => status?.State switch { "Active" => "Telegram bildirimleri hazır.", "PendingConfirmation" => "Telegram hesabınızı doğrulayın.", "MutedByPlan" => "Bağlantınız korunuyor, gönderimler durduruldu.", "Error" => "Telegram bağlantısı dikkat gerektiriyor.", _ when link is not null => "Telegram’da tek adımı tamamlayın.", _ => "Telegram’a güvenli ve kolay biçimde bağlanın." };
+    private string StatusDescription => status?.State switch { "Active" => "Sinyal, pozisyon ve risk olayları tercihlerinize göre bu hesaba gönderilebilir.", "PendingConfirmation" => "Aşağıdaki hesabın size ait olduğunu web ekranında onaylayın.", "MutedByPlan" => "Telegram hakkı içeren bir plana geçtiğinizde aynı bağlantı yeniden etkinleşir.", "Error" => "Yeniden bağlanmayı deneyebilir veya son hata bilgisini inceleyebilirsiniz.", _ when link is not null => "Açılan botta Başlat’a dokunun; bu ekran bağlantıyı otomatik algılar.", _ => "Teknik anahtarlarla uğraşmadan Alpheon botu üzerinden eşleştirme yapın." };
+    private string TestDeliveryMessage => testDelivery?.State switch
+    {
+        TelegramDeliveryState.Delivered => $"Son test mesajı Telegram tarafından kabul edildi: {FormatDate(testDelivery.DeliveredAt)}.",
+        TelegramDeliveryState.Failed => $"Son test mesajı gönderilemedi. {TelegramFailureLabel(testDelivery.LastErrorCode)}",
+        TelegramDeliveryState.Cancelled => "Son test mesajı iptal edildi; yeniden test edebilirsiniz.",
+        TelegramDeliveryState.BlockedByPlan => "Son test mesajı plan hakkı nedeniyle gönderilemedi.",
+        TelegramDeliveryState.RetryScheduled => "Son test mesajı henüz teslim edilmedi; geçici bir sorun nedeniyle yeniden denenecek.",
+        null when testDeliveryId is not null => "Son test mesajının durumu okunamadı. Durumu yenileyin.",
+        _ => "Son test mesajı henüz teslim edilmedi. Sonuç otomatik yenilenir; gerekirse Durumu yenile düğmesini kullanın."
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            execution = await WorkspaceContext.RequireAsync();
+            var principal = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var user = await UserManager.GetUserAsync(principal);
+            twoFactorEnabled = user is not null && await UserManager.GetTwoFactorEnabledAsync(user);
+            await LoadStatusAsync();
+            var tradingViewRight = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.TradingView);
+            var externalApiRight = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.ExternalApi);
+            await Task.WhenAll(tradingViewRight, externalApiRight);
+            tradingViewEntitled = tradingViewRight.Result;
+            externalApiEntitled = externalApiRight.Result;
+            strategyVersions = await Strategies.ListVersionsAsync(execution.WorkspaceId, execution.UserId);
+            selectedStrategyVersionId = strategyVersions.FirstOrDefault()?.VersionId ?? Guid.Empty;
+            await LoadTradingViewAsync();
+            if (WorkspaceRolePermissions.CanManage(execution.Role)) await LoadApiTokensAsync();
+        }
+        catch (Exception exception) { Fail(exception, "Ayarlar şu anda yüklenemedi. Lütfen sayfayı yenileyerek tekrar deneyin."); }
+        finally { loading = false; }
+    }
+
+    private async Task CreateLinkAsync()
+    {
+        if (execution is null || !CanManageWorkspace) return;
+        await RunAsync(async () =>
+        {
+            link = await Telegram.CreateLinkIntentAsync(execution.WorkspaceId, execution.UserId, "/uygulama/ayarlar");
+            feedback = "Güvenli bağlantı oluşturuldu. Telegram’da Başlat’a dokunun.";
+            StartPolling();
+        });
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (execution is null || !CanManageWorkspace) return;
+        busy = true;
+        feedback = null;
+        try
+        {
+            await Telegram.ConfirmAsync(execution.WorkspaceId, execution.UserId);
+            link = null;
+            status = status! with
+            {
+                State = "Active",
+                LastVerifiedAt = DateTimeOffset.UtcNow,
+                RequiresConfirmation = false,
+                CanSend = true
+            };
+        }
+        catch (Exception exception)
+        {
+            Fail(exception, "Telegram hesabı bağlanamadı. Bağlantı durumunu yenileyip tekrar deneyin.");
+            busy = false;
+            return;
+        }
+
+        try
+        {
+            testDeliveryId = await Telegram.QueueTestAsync(execution.WorkspaceId, execution.UserId);
+            testDelivery = null;
+            StartTestPolling();
+            feedbackSucceeded = true;
+            feedback = "Telegram hesabı bağlandı. Test mesajı teslimat kuyruğuna alındı.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Telegram bağlantısı onaylandı ancak ilk test mesajı hazırlanamadı. WorkspaceId: {WorkspaceId}", execution.WorkspaceId);
+            feedbackSucceeded = false;
+            feedback = "Telegram hesabı bağlandı ancak test mesajı hazırlanamadı. Bağlantıyı kaldırmadan yeniden test edebilirsiniz.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        if (execution is null || !CanManageWorkspace) return;
+        busy = true;
+        feedback = null;
+        try
+        {
+            testDeliveryId = await Telegram.QueueTestAsync(execution.WorkspaceId, execution.UserId);
+            testDelivery = null;
+            StartTestPolling();
+            feedbackSucceeded = true;
+            feedback = "Test mesajı teslimat kuyruğuna alındı. Bir süre sonra durumu yenileyin.";
+        }
+        catch (Exception exception)
+        {
+            Fail(exception, "Test mesajı hazırlanamadı. Telegram bağlantısını yenileyip tekrar deneyin.");
+        }
+        finally { busy = false; }
+    }
+
+    private async Task DisconnectAsync()
+    {
+        if (execution is null || !CanManageWorkspace) return;
+        await RunAsync(async () =>
+        {
+            await Telegram.DisconnectAsync(execution.WorkspaceId, execution.UserId);
+            link = null;
+            testDeliveryId = null;
+            testDelivery = null;
+            await LoadStatusAsync();
+            feedback = "Telegram bağlantısı kaldırıldı; sonraki gönderimler durduruldu.";
+        });
+    }
+
+    private async Task RefreshAsync()
+    {
+        if (link is not null && link.ExpiresAt <= DateTimeOffset.UtcNow && status?.RequiresConfirmation != true)
+        {
+            link = null;
+            feedbackSucceeded = false;
+            feedback = "Telegram eşleştirme bağlantısının süresi doldu. Yeni bir bağlantı oluşturun.";
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            await LoadStatusAsync();
+            await LoadTestStatusAsync();
+        });
+    }
+
+    private async Task LoadTradingViewAsync()
+    {
+        if (execution is null) return;
+        tradingViewConnections = await TradingView.ListConnectionsAsync(execution.WorkspaceId, execution.UserId);
+    }
+
+    private async Task CreateTradingViewAsync()
+    {
+        if (execution is null || selectedStrategyVersionId == Guid.Empty) return;
+        busy = true; tradingViewFeedback = null;
+        try
+        {
+            await TradingView.CreateAsync(execution.WorkspaceId, execution.UserId, selectedStrategyVersionId, tradingViewName);
+            await LoadTradingViewAsync();
+            tradingViewSucceeded = true;
+            tradingViewFeedback = "Bağlantı hazır. Adresi ve JSON şablonunu TradingView uyarınıza yapıştırın.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "TradingView bağlantısı oluşturulamadı. WorkspaceId: {WorkspaceId}", execution.WorkspaceId);
+            tradingViewSucceeded = false;
+            tradingViewFeedback = "TradingView bağlantısı oluşturulamadı. Bağlantı adını, strateji sürümünü ve plan yetkinizi kontrol edin.";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task RevokeTradingViewAsync(Guid connectionId)
+    {
+        if (execution is null) return;
+        busy = true; tradingViewFeedback = null;
+        try
+        {
+            await TradingView.RevokeAsync(execution.WorkspaceId, execution.UserId, connectionId);
+            await LoadTradingViewAsync();
+            tradingViewSucceeded = true; tradingViewFeedback = "TradingView bağlantısı kaldırıldı.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "TradingView bağlantısı kaldırılamadı. WorkspaceId: {WorkspaceId}, ConnectionId: {ConnectionId}", execution.WorkspaceId, connectionId);
+            tradingViewSucceeded = false;
+            tradingViewFeedback = "TradingView bağlantısı kaldırılamadı. Sayfayı yenileyip tekrar deneyin.";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task LoadApiTokensAsync()
+    {
+        if (execution is null) return;
+        apiTokens = await ApiTokens.ListAsync(execution.WorkspaceId, execution.UserId);
+    }
+
+    private async Task CreateApiTokenAsync()
+    {
+        if (execution is null) return;
+        var scopes = (apiStrategies ? ApiAccessScope.StrategiesRead : ApiAccessScope.None) |
+                     (apiReports ? ApiAccessScope.ReportsRead : ApiAccessScope.None) |
+                     (apiDeployments ? ApiAccessScope.DeploymentsRead : ApiAccessScope.None) |
+                     (apiSignals ? ApiAccessScope.SignalsRead : ApiAccessScope.None);
+        busy = true; apiFeedback = null; issuedApiToken = null;
+        try
+        {
+            var issued = await ApiTokens.CreateAsync(execution.WorkspaceId, execution.UserId, apiTokenName, scopes, apiLifetimeDays);
+            issuedApiToken = issued.PlainTextToken;
+            await LoadApiTokensAsync();
+            apiSucceeded = true; apiFeedback = "Salt okunur API anahtarı oluşturuldu.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Dış API anahtarı oluşturulamadı. WorkspaceId: {WorkspaceId}", execution.WorkspaceId);
+            apiSucceeded = false;
+            apiFeedback = "API anahtarı oluşturulamadı. Adı, okuma kapsamlarını, plan yetkinizi ve etkin anahtar sınırını kontrol edin.";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task RevokeApiTokenAsync(Guid tokenId)
+    {
+        if (execution is null) return;
+        busy = true; apiFeedback = null;
+        try
+        {
+            await ApiTokens.RevokeAsync(execution.WorkspaceId, execution.UserId, tokenId);
+            issuedApiToken = null;
+            await LoadApiTokensAsync();
+            apiSucceeded = true; apiFeedback = "API anahtarı kaldırıldı; sonraki istekler durduruldu.";
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Dış API anahtarı kaldırılamadı. WorkspaceId: {WorkspaceId}, TokenId: {TokenId}", execution.WorkspaceId, tokenId);
+            apiSucceeded = false;
+            apiFeedback = "API anahtarı kaldırılamadı. Sayfayı yenileyip tekrar deneyin.";
+        }
+        finally { busy = false; }
+    }
+
+    private async Task LoadStatusAsync()
+    {
+        if (execution is null) return;
+        status = await Telegram.GetStatusAsync(execution.WorkspaceId, execution.UserId);
+    }
+
+    private async Task LoadTestStatusAsync(CancellationToken cancellationToken = default)
+    {
+        if (execution is null || testDeliveryId is null) return;
+        var deliveryId = testDeliveryId.Value;
+        var current = await Telegram.GetTestDeliveryStatusAsync(
+            execution.WorkspaceId, execution.UserId, deliveryId, cancellationToken);
+        if (testDeliveryId == deliveryId) testDelivery = current;
+    }
+
+    private void StartTestPolling()
+    {
+        _ = PollTestAsync(testDeliveryId!.Value, lifetime.Token);
+    }
+
+    private async Task PollTestAsync(Guid deliveryId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            for (var attempt = 0; attempt < 15 && await timer.WaitForNextTickAsync(cancellationToken); attempt++)
+            {
+                if (testDeliveryId != deliveryId) return;
+                await LoadTestStatusAsync(cancellationToken);
+                await InvokeAsync(StateHasChanged);
+                if (testDelivery?.State is TelegramDeliveryState.Delivered or TelegramDeliveryState.Failed
+                    or TelegramDeliveryState.Cancelled or TelegramDeliveryState.BlockedByPlan) return;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Telegram test teslimat durumu okunamadı. WorkspaceId: {WorkspaceId}", execution?.WorkspaceId);
+        }
+    }
+
+    private void StartPolling()
+    {
+        if (pollingTask is { IsCompleted: false }) return;
+        pollingTask = PollAsync(lifetime.Token);
+    }
+
+    private async Task PollAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (link is not null && link.ExpiresAt > DateTimeOffset.UtcNow && await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await LoadStatusAsync();
+                await InvokeAsync(StateHasChanged);
+                if (status?.RequiresConfirmation == true) break;
+            }
+            if (link is not null && link.ExpiresAt <= DateTimeOffset.UtcNow)
+            {
+                await InvokeAsync(() =>
+                {
+                    link = null;
+                    feedbackSucceeded = false;
+                    feedback = "Telegram eşleştirme bağlantısının süresi doldu. Yeni bir bağlantı oluşturun.";
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "Telegram bağlantı durumu otomatik yenilenemedi. WorkspaceId: {WorkspaceId}", execution?.WorkspaceId);
+            await InvokeAsync(() =>
+            {
+                feedbackSucceeded = false;
+                feedback = "Telegram bağlantı durumu otomatik yenilenemedi. Durumu yenileyip tekrar deneyin.";
+                StateHasChanged();
+            });
+        }
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        busy = true; feedback = null;
+        try { await action(); feedbackSucceeded = true; }
+        catch (Exception exception) { Fail(exception, "Telegram işlemi tamamlanamadı. Bağlantı durumunu yenileyip tekrar deneyin."); }
+        finally { busy = false; }
+    }
+
+    private void Fail(Exception exception, string customerMessage)
+    {
+        Logger.LogError(exception, "Ayarlar işlemi tamamlanamadı. WorkspaceId: {WorkspaceId}", execution?.WorkspaceId);
+        feedbackSucceeded = false;
+        feedback = customerMessage;
+    }
+    private static string FormatDate(DateTimeOffset? value) => value?.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm") ?? "Henüz yok";
+    private static string TelegramFailureLabel(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return "Gönderim tamamlanamadı. Bağlantıyı yenileyip tekrar deneyin.";
+        return code switch
+        {
+            "telegram_400" or "http_400" => "Telegram isteği kabul etmedi. Hesabı yeniden bağlayın.",
+            "telegram_401" or "http_401" => "Bot bağlantısı şu anda doğrulanamıyor. Daha sonra yeniden deneyin.",
+            "telegram_403" or "http_403" => "Bot sohbet erişimini kaybetti. Hesabı yeniden bağlayın.",
+            "telegram_429" or "http_429" => "Telegram geçici olarak yoğun. Bir süre sonra test mesajı gönderin.",
+            "invalid_response" => "Telegram yanıtı doğrulanamadı. Bir süre sonra test mesajı gönderin.",
+            _ when code.StartsWith("telegram_5", StringComparison.Ordinal) ||
+                       code.StartsWith("http_5", StringComparison.Ordinal) =>
+                "Telegram geçici olarak kullanılamıyor. Bir süre sonra test mesajı gönderin.",
+            _ => "Gönderim tamamlanamadı. Bağlantıyı yenileyip tekrar deneyin."
+        };
+    }
+    private string WebhookUrl(Guid connectionId) => $"{Navigation.BaseUri.TrimEnd('/')}/api/webhooks/tradingview/{connectionId:D}";
+    private static string TradingViewState(TradingViewConnectionState state) => state switch { TradingViewConnectionState.Active => "Etkin", TradingViewConnectionState.MutedByPlan => "Plan nedeniyle sessiz", _ => "Kaldırıldı" };
+    private static string ApiScopeLabel(ApiAccessScope scopes) => string.Join(" · ", new[]
+    {
+        scopes.HasFlag(ApiAccessScope.StrategiesRead) ? "Strateji" : null,
+        scopes.HasFlag(ApiAccessScope.ReportsRead) ? "Rapor" : null,
+        scopes.HasFlag(ApiAccessScope.DeploymentsRead) ? "Deployment" : null,
+        scopes.HasFlag(ApiAccessScope.SignalsRead) ? "Sinyal" : null
+    }.Where(item => item is not null));
+    private static string ApiTokenStateLabel(WorkspaceApiTokenSummary token) => !token.IsActiveAt(DateTimeOffset.UtcNow)
+        ? "Süresi doldu"
+        : token.NeedsRotationAt(DateTimeOffset.UtcNow) ? "Yakında yenilenmeli" : "Etkin";
+
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        if (pollingTask is not null) { try { await pollingTask; } catch (OperationCanceledException) { } }
+        lifetime.Dispose();
+    }
+}

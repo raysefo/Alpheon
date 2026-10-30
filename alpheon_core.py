@@ -97,6 +97,12 @@ def interval_to_timedelta(interval: str) -> pd.Timedelta:
 @dataclass(frozen=True)
 class StrategyConfig:
     initial_capital: float = 1_000.0
+    market_type: Literal["perpetual", "spot"] = "perpetual"
+    quote_asset: str = "USDT"
+    settlement_asset: str = "USDT"
+    benchmark_symbol: str = "BTCUSDT"
+    selected_instruments: tuple[str, ...] = ()
+    excluded_instruments: tuple[str, ...] = ()
     timeframe: str = "4h"
     signal_timeframe: str | None = None
     regime_timeframe: str = "4h"
@@ -246,6 +252,25 @@ class StrategyConfig:
         return cls(**values)
 
     def __post_init__(self) -> None:
+        normalized_market = self.market_type.strip().lower()
+        if normalized_market not in {"perpetual", "spot"}:
+            raise ValueError("market_type perpetual veya spot olmalı")
+        object.__setattr__(self, "market_type", normalized_market)
+        quote_asset = normalize_asset(self.quote_asset)
+        settlement_asset = normalize_asset(self.settlement_asset)
+        object.__setattr__(self, "quote_asset", quote_asset)
+        object.__setattr__(self, "settlement_asset", settlement_asset)
+        object.__setattr__(self, "benchmark_symbol", normalize_exchange_symbol(self.benchmark_symbol))
+        instruments = tuple(dict.fromkeys(normalize_exchange_symbol(item) for item in self.selected_instruments))
+        object.__setattr__(self, "selected_instruments", instruments)
+        if any(not item.endswith(quote_asset) or len(item) <= len(quote_asset) for item in instruments):
+            raise ValueError("selected_instruments aynı quote_asset ile eşleşmeli")
+        excluded = tuple(dict.fromkeys(normalize_exchange_symbol(item) for item in self.excluded_instruments))
+        if any(not item.endswith(quote_asset) or len(item) <= len(quote_asset) for item in excluded):
+            raise ValueError("excluded_instruments aynı quote_asset ile eşleşmeli")
+        if instruments and any(item not in instruments for item in excluded):
+            raise ValueError("excluded_instruments, selected_instruments alt kümesi olmalı")
+        object.__setattr__(self, "excluded_instruments", excluded)
         normalized_timeframe = (self.signal_timeframe or self.timeframe).strip()
         interval_to_timedelta(normalized_timeframe)
         object.__setattr__(self, "timeframe", normalized_timeframe)
@@ -289,6 +314,10 @@ class StrategyConfig:
             raise ValueError("gap_slippage_pct negatif olamaz")
         if not self.allowed_directions or any(direction not in ("LONG", "SHORT") for direction in self.allowed_directions):
             raise ValueError("allowed_directions LONG ve/veya SHORT içermeli")
+        if normalized_market == "spot" and "SHORT" in self.allowed_directions:
+            raise ValueError("spot paper modunda SHORT desteklenmez; yalnız LONG seçin")
+        if not self.dynamic_universe and quote_asset != "USDT" and not instruments:
+            raise ValueError("USDT dışı statik evren için işlem çifti seçilmeli")
 
     @property
     def execution_impact_rate(self) -> float:
@@ -482,6 +511,7 @@ class PortfolioState:
     realized_pnl: float = 0.0
     fees: float = 0.0
     funding: float = 0.0
+    execution_costs: float = 0.0
     unrealized_pnl: float = 0.0
     equity: float = 0.0
     high_water_mark: float = 0.0
@@ -645,13 +675,30 @@ def validate_candles(
     return result
 
 
+def normalize_asset(value: str) -> str:
+    normalized = str(value).strip().upper()
+    if not 2 <= len(normalized) <= 15 or not normalized.isalnum():
+        raise ValueError(f"geçersiz varlık kodu: {value}")
+    return normalized
+
+
+def normalize_exchange_symbol(value: str) -> str:
+    normalized = str(value).strip().upper().replace("/", "").replace("-", "").replace("_", "")
+    if not 4 <= len(normalized) <= 30 or not normalized.isalnum():
+        raise ValueError(f"geçersiz işlem sembolü: {value}")
+    return normalized
+
+
 class MarketDataProvider:
-    """Read-only Binance USDⓈ-M futures data provider with fail-closed errors."""
+    """Read-only Binance spot or USDⓈ-M provider with fail-closed errors."""
 
     KLINES_URL = "https://fapi.binance.com/fapi/v1/klines"
     FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
     EXCHANGE_INFO_URL = "https://fapi.binance.com/fapi/v1/exchangeInfo"
     TICKER_24H_URL = "https://fapi.binance.com/fapi/v1/ticker/24hr"
+    SPOT_KLINES_URL = "https://api.binance.com/api/v3/klines"
+    SPOT_EXCHANGE_INFO_URL = "https://api.binance.com/api/v3/exchangeInfo"
+    SPOT_TICKER_24H_URL = "https://api.binance.com/api/v3/ticker/24hr"
 
     def __init__(
         self,
@@ -660,11 +707,28 @@ class MarketDataProvider:
         timeout: float = 10.0,
         max_retries: int = 3,
         retry_sleep: float = 0.5,
+        market_type: Literal["perpetual", "spot"] = "perpetual",
     ) -> None:
         self.session = session or requests.Session()
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_sleep = retry_sleep
+        normalized_market = market_type.strip().lower()
+        if normalized_market not in {"perpetual", "spot"}:
+            raise ValueError("market_type perpetual veya spot olmalı")
+        self.market_type = normalized_market
+
+    @property
+    def klines_url(self) -> str:
+        return self.SPOT_KLINES_URL if self.market_type == "spot" else self.KLINES_URL
+
+    @property
+    def exchange_info_url(self) -> str:
+        return self.SPOT_EXCHANGE_INFO_URL if self.market_type == "spot" else self.EXCHANGE_INFO_URL
+
+    @property
+    def ticker_24h_url(self) -> str:
+        return self.SPOT_TICKER_24H_URL if self.market_type == "spot" else self.TICKER_24H_URL
 
     def _get_json(self, url: str, params: Mapping[str, Any]) -> Any:
         last_error: Exception | None = None
@@ -690,12 +754,12 @@ class MarketDataProvider:
         limit: int = 500,
         end_time_ms: int | None = None,
     ) -> pd.DataFrame:
-        params: dict[str, Any] = {"symbol": symbol.upper(), "interval": interval, "limit": min(limit, 1500)}
+        params: dict[str, Any] = {"symbol": normalize_exchange_symbol(symbol), "interval": interval, "limit": min(limit, 1000 if self.market_type == "spot" else 1500)}
         if end_time_ms is not None:
             params["endTime"] = int(end_time_ms)
-        payload = self._get_json(self.KLINES_URL, params)
+        payload = self._get_json(self.klines_url, params)
         if not isinstance(payload, list) or not payload:
-            raise DataQualityError(f"{symbol} için futures mum verisi boş")
+            raise DataQualityError(f"{symbol} için {self.market_type} mum verisi boş")
         frame = pd.DataFrame(payload, columns=KLINE_COLUMNS)
         current_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         frame = frame[pd.to_numeric(frame["close_time"], errors="coerce") < current_ms]
@@ -714,10 +778,10 @@ class MarketDataProvider:
         candle seed so it can add subsequent aggTrade volume/price updates.
         """
 
-        params: dict[str, Any] = {"symbol": symbol.upper(), "interval": interval, "limit": 1}
-        payload = self._get_json(self.KLINES_URL, params)
+        params: dict[str, Any] = {"symbol": normalize_exchange_symbol(symbol), "interval": interval, "limit": 1}
+        payload = self._get_json(self.klines_url, params)
         if not isinstance(payload, list) or not payload:
-            raise DataQualityError(f"{symbol} için güncel futures mumu boş")
+            raise DataQualityError(f"{symbol} için güncel {self.market_type} mumu boş")
         frame = pd.DataFrame(payload, columns=KLINE_COLUMNS)
         return validate_candles(
             frame,
@@ -733,8 +797,8 @@ class MarketDataProvider:
         cursor = start_ms
         while cursor < end_ms:
             payload = self._get_json(
-                self.KLINES_URL,
-                {"symbol": symbol.upper(), "interval": interval, "startTime": cursor, "endTime": end_ms, "limit": 1000},
+                self.klines_url,
+                {"symbol": normalize_exchange_symbol(symbol), "interval": interval, "startTime": cursor, "endTime": end_ms, "limit": 1000},
             )
             if not isinstance(payload, list) or not payload:
                 break
@@ -746,7 +810,7 @@ class MarketDataProvider:
             if len(payload) < 1000:
                 break
         if not rows:
-            raise DataQualityError(f"{symbol} için tarihsel futures verisi boş")
+            raise DataQualityError(f"{symbol} için tarihsel {self.market_type} verisi boş")
         frame = pd.DataFrame(rows, columns=KLINE_COLUMNS)
         current_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         frame = frame[pd.to_numeric(frame["close_time"], errors="coerce") < current_ms]
@@ -759,7 +823,9 @@ class MarketDataProvider:
         start_time_ms: int | None = None,
         end_time_ms: int | None = None,
     ) -> pd.DataFrame:
-        params: dict[str, Any] = {"symbol": symbol.upper(), "limit": 1000}
+        if self.market_type == "spot":
+            return pd.DataFrame(columns=["timestamp", "funding_rate"])
+        params: dict[str, Any] = {"symbol": normalize_exchange_symbol(symbol), "limit": 1000}
         if start_time_ms is not None:
             params["startTime"] = int(start_time_ms)
         if end_time_ms is not None:
@@ -778,6 +844,8 @@ class MarketDataProvider:
         return result.reset_index(drop=True)
 
     def fetch_historical_funding(self, symbol: str, *, days_back: int = 1095) -> pd.DataFrame:
+        if self.market_type == "spot":
+            return pd.DataFrame(columns=["timestamp", "funding_rate"])
         end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         start_ms = int((datetime.now(timezone.utc) - timedelta(days=days_back)).timestamp() * 1000)
         rows: list[dict[str, Any]] = []
@@ -803,26 +871,33 @@ class MarketDataProvider:
         result["funding_rate"] = pd.to_numeric(result["fundingRate"], errors="coerce")
         return result[["timestamp", "funding_rate"]].drop_duplicates("timestamp").sort_values("timestamp").reset_index(drop=True)
 
-    def fetch_active_usdt_perpetuals(self) -> list[dict[str, Any]]:
-        """Return currently tradeable linear perpetual contracts, never BTC."""
+    def fetch_active_instruments(self, *, quote_assets: Iterable[str] | None = None) -> list[dict[str, Any]]:
+        """Return active instruments for selected quote assets without suffix assumptions."""
 
-        payload = self._get_json(self.EXCHANGE_INFO_URL, {})
+        quotes = None if quote_assets is None else {normalize_asset(item) for item in quote_assets}
+        payload = self._get_json(self.exchange_info_url, {})
         if not isinstance(payload, dict) or not isinstance(payload.get("symbols"), list):
             raise DataQualityError("Binance exchangeInfo sembol listesi geçersiz")
         eligible: list[dict[str, Any]] = []
-        for item in payload["symbols"]:
+        for raw in payload["symbols"]:
+            item = dict(raw)
             symbol = str(item.get("symbol", "")).upper()
-            if (
-                item.get("status") == "TRADING"
-                and item.get("contractType") == "PERPETUAL"
-                and item.get("quoteAsset") == "USDT"
-                and symbol != "BTCUSDT"
-            ):
-                eligible.append(dict(item))
+            quote = str(item.get("quoteAsset", "")).upper()
+            active = item.get("status") == "TRADING"
+            correct_contract = self.market_type == "spot" or item.get("contractType") == "PERPETUAL"
+            if active and correct_contract and symbol and (quotes is None or quote in quotes):
+                eligible.append(item)
         return eligible
 
+    def fetch_active_usdt_perpetuals(self) -> list[dict[str, Any]]:
+        """Return currently tradeable linear perpetual contracts, never BTC."""
+
+        if self.market_type != "perpetual":
+            return []
+        return [item for item in self.fetch_active_instruments(quote_assets=("USDT",)) if item.get("symbol") != "BTCUSDT"]
+
     def fetch_24h_quote_volumes(self) -> dict[str, float]:
-        payload = self._get_json(self.TICKER_24H_URL, {})
+        payload = self._get_json(self.ticker_24h_url, {})
         if not isinstance(payload, list):
             raise DataQualityError("Binance 24 saatlik ticker listesi geçersiz")
         result: dict[str, float] = {}
@@ -843,6 +918,9 @@ class MarketDataProvider:
         lookback_days: int = 30,
         prefilter_size: int = 40,
         now: pd.Timestamp | None = None,
+        quote_assets: Iterable[str] = ("USDT",),
+        excluded_symbols: Iterable[str] = ("BTCUSDT",),
+        allowed_symbols: Iterable[str] | None = None,
     ) -> UniverseSnapshot:
         """Select liquid contracts from *closed* daily quote-volume history.
 
@@ -852,7 +930,16 @@ class MarketDataProvider:
         """
 
         as_of = utc_timestamp(now or pd.Timestamp.now(tz="UTC"))
-        active = {str(item["symbol"]).upper(): item for item in self.fetch_active_usdt_perpetuals()}
+        excluded = {normalize_exchange_symbol(item) for item in excluded_symbols}
+        allowed = None if allowed_symbols is None else {normalize_exchange_symbol(item) for item in allowed_symbols}
+        normalized_quotes = {normalize_asset(item) for item in quote_assets}
+        catalog = self.fetch_active_instruments(quote_assets=normalized_quotes)
+        active = {
+            str(item["symbol"]).upper(): item
+            for item in catalog
+            if str(item["symbol"]).upper() not in excluded and
+               (allowed is None or str(item["symbol"]).upper() in allowed)
+        }
         volumes_24h = self.fetch_24h_quote_volumes()
         candidates = sorted(active, key=lambda symbol: volumes_24h.get(symbol, 0.0), reverse=True)[:prefilter_size]
         ranked: list[tuple[float, str]] = []
@@ -873,8 +960,8 @@ class MarketDataProvider:
                 ranked.append((score, symbol))
         symbols = tuple(symbol for _score, symbol in sorted(ranked, reverse=True)[:top_n])
         if not symbols:
-            raise DataQualityError("30 günlük hacim filtresinden geçen futures coin bulunamadı")
-        return UniverseSnapshot(as_of=as_of, symbols=symbols, lookback_days=lookback_days)
+            raise DataQualityError(f"30 günlük hacim filtresinden geçen {self.market_type} işlem çifti bulunamadı")
+        return UniverseSnapshot(as_of=as_of, symbols=symbols, lookback_days=lookback_days, source=f"BINANCE_{self.market_type.upper()}_POINT_IN_TIME_QUOTE_VOLUME")
 
 
 def calculate_indicators(frame: pd.DataFrame, config: StrategyConfig = StrategyConfig()) -> pd.DataFrame:
@@ -1106,6 +1193,8 @@ def build_point_in_time_universe(
     scores: dict[str, pd.Series] = {}
     all_days: set[pd.Timestamp] = set()
     for symbol, source in asset_frames.items():
+        if normalize_exchange_symbol(symbol) in config.excluded_instruments:
+            continue
         frame = validate_candles(source, timeframe=config.signal_timeframe).sort_values("timestamp").reset_index(drop=True)
         quote_volume = pd.to_numeric(frame.get("quote_volume", frame["close"] * frame["volume"]), errors="coerce")
         minimum_history_bars = min(lookback_bars, config.universe_min_history_bars)
@@ -1261,7 +1350,7 @@ def signal_strength_score(
     adx_score = _score_component(float(row["adx"]), regime_adx, regime_adx + 20.0)
     efficiency_score = _score_component(float(row["efficiency_ratio"]), regime_efficiency, regime_efficiency + 0.40)
     volume_score = _score_component(
-        float(row["avg_quote_volume_20"]) / max(config.min_quote_volume, 1.0),
+        float(row["avg_quote_volume_20"]) / max(config.min_quote_volume, 1e-12),
         1.0,
         5.0,
     )
@@ -1733,6 +1822,14 @@ def apply_entry_fee(state: PortfolioState, position: Position, fee: float) -> No
     state.fees += fee
 
 
+def apply_execution_cost(state: PortfolioState, fill: Fill) -> None:
+    """Track spread/slippage impact already embedded in an execution price."""
+
+    if not _finite(fill.execution_cost) or fill.execution_cost < 0:
+        raise ValueError("execution maliyeti negatif veya geçersiz olamaz")
+    state.execution_costs += fill.execution_cost
+
+
 def apply_funding(state: PortfolioState, position: Position, funding_rate: float) -> float:
     notional = abs(position.entry_price * position.remaining_qty)
     payment = notional * funding_rate if position.is_long else -notional * funding_rate
@@ -1788,6 +1885,7 @@ def _bar_exit_and_update(
         exit_qty = position.remaining_qty
         raw_exit = execution.gap_or_level_price(position, bar)
         fill = execution.exit_fill(position, raw_exit, exit_qty)
+        apply_execution_cost(state, fill)
         gross = signed_gross_pnl(position, fill.execution_price, exit_qty)
         net = gross - fill.fee + position.realized_pnl
         position.fees += fill.fee
@@ -1837,6 +1935,7 @@ def _bar_exit_and_update(
         sold_qty = position.original_qty * config.tp1_fraction
         raw_tp = position.tp1_price
         fill = execution.exit_fill(position, raw_tp, sold_qty)
+        apply_execution_cost(state, fill)
         gross = signed_gross_pnl(position, fill.execution_price, sold_qty)
         net = gross - fill.fee
         position.remaining_qty -= sold_qty
@@ -1897,6 +1996,7 @@ def _bar_exit_and_update(
     if position.bars_held >= config.effective_max_hold_bars:
         exit_qty = position.remaining_qty
         fill = execution.exit_fill(position, float(bar["close"]), exit_qty)
+        apply_execution_cost(state, fill)
         gross = signed_gross_pnl(position, fill.execution_price, exit_qty)
         net = gross - fill.fee + position.realized_pnl
         position.fees += fill.fee
@@ -1971,6 +2071,7 @@ def tick_exit_and_update(
     if stop_hit:
         exit_qty = position.remaining_qty
         fill = execution.exit_fill(position, price, exit_qty)
+        apply_execution_cost(state, fill)
         gross = signed_gross_pnl(position, fill.execution_price, exit_qty)
         net = gross - fill.fee + position.realized_pnl
         position.fees += fill.fee
@@ -2019,6 +2120,7 @@ def tick_exit_and_update(
         if target_hit:
             sold_qty = min(position.remaining_qty, position.original_qty * config.tp1_fraction)
             fill = execution.exit_fill(position, price, sold_qty)
+            apply_execution_cost(state, fill)
             gross = signed_gross_pnl(position, fill.execution_price, sold_qty)
             net = gross - fill.fee
             position.remaining_qty -= sold_qty
@@ -2109,6 +2211,7 @@ def close_position_at_price(
     price = float(price)
     exit_qty = position.remaining_qty
     fill = execution.exit_fill(position, price, exit_qty)
+    apply_execution_cost(state, fill)
     gross = signed_gross_pnl(position, fill.execution_price, exit_qty)
     net = gross - fill.fee + position.realized_pnl
     position.fees += fill.fee
@@ -2167,6 +2270,7 @@ def force_flatten(
             continue
         exit_qty = position.remaining_qty
         fill = execution.exit_fill(position, float(price), exit_qty)
+        apply_execution_cost(state, fill)
         gross = signed_gross_pnl(position, fill.execution_price, exit_qty)
         leg_net = gross - fill.fee
         total_net = position.realized_pnl + leg_net
@@ -2207,13 +2311,35 @@ def force_flatten(
     state.halted_reason = reason
 
 
+@dataclass(frozen=True)
+class BacktestExecutionAssumptions:
+    """Server-owned execution stress inputs; never part of the customer strategy."""
+
+    entry_delay_bars: int = 0
+    entry_fill_ratio: float = 1.0
+
+    def __post_init__(self) -> None:
+        if isinstance(self.entry_delay_bars, bool) or not isinstance(self.entry_delay_bars, int):
+            raise ValueError("entry_delay_bars tamsayı olmalı")
+        if not 0 <= self.entry_delay_bars <= 10:
+            raise ValueError("entry_delay_bars 0 ile 10 arasında olmalı")
+        if isinstance(self.entry_fill_ratio, bool) or not _finite(self.entry_fill_ratio) or not 0 < self.entry_fill_ratio <= 1:
+            raise ValueError("entry_fill_ratio 0 ile 1 arasında olmalı")
+
+
 class BacktestRunner:
     """Chronological portfolio backtester using the same execution model as paper trading."""
 
-    def __init__(self, config: StrategyConfig = StrategyConfig()) -> None:
+    def __init__(
+        self,
+        config: StrategyConfig = StrategyConfig(),
+        execution_assumptions: BacktestExecutionAssumptions | None = None,
+    ) -> None:
         self.config = config
         self.execution = ExecutionSimulator(config)
         self.risk = RiskManager(config)
+        self.execution_assumptions = execution_assumptions or BacktestExecutionAssumptions()
+        self.last_decisions = pd.DataFrame()
 
     def run(
         self,
@@ -2222,6 +2348,7 @@ class BacktestRunner:
         *,
         funding_frames: Mapping[str, pd.DataFrame] | None = None,
         universe_by_day: Mapping[str, frozenset[str]] | None = None,
+        trade_start_at: pd.Timestamp | datetime | str | None = None,
     ) -> tuple[PortfolioState, pd.DataFrame]:
         if not asset_frames:
             raise DataQualityError("backtest için asset verisi yok")
@@ -2241,12 +2368,15 @@ class BacktestRunner:
         }
         timestamps = sorted({timestamp for frame in prepared.values() for timestamp in frame["timestamp"]})
         state = PortfolioState(self.config.initial_capital, self.config.initial_capital)
-        pending: dict[str, Signal] = {}
+        pending: dict[str, tuple[Signal, int]] = {}
         cooldown_until: dict[str, pd.Timestamp] = {}
         equity_rows: list[dict[str, Any]] = []
+        decision_rows: list[dict[str, Any]] = []
+        trade_start = utc_timestamp(trade_start_at) if trade_start_at is not None else None
 
         for global_index, timestamp_value in enumerate(timestamps):
             timestamp = utc_timestamp(timestamp_value)
+            trading_enabled = trade_start is None or timestamp >= trade_start
             state.refresh_day(timestamp)
             rows_at_time: dict[str, pd.Series] = {}
             for symbol, indexed_frame in indexed_prepared.items():
@@ -2291,9 +2421,9 @@ class BacktestRunner:
             )
 
             # Pending next-bar entries are executed at the next bar open.
-            for symbol, signal in list(pending.items()):
+            for symbol, (signal, eligible_bar_index) in list(pending.items()):
                 bar = rows_at_time.get(symbol)
-                if bar is None or signal.timestamp >= timestamp:
+                if bar is None or signal.timestamp >= timestamp or global_index < eligible_bar_index:
                     continue
                 allowed, _reason = self.risk.can_open(state, signal, timestamp=timestamp)
                 if not allowed:
@@ -2304,11 +2434,13 @@ class BacktestRunner:
                     float(bar["open"]),
                     1.0,
                 ).execution_price
-                qty = self.risk.size_position(state, signal, entry_price=expected_entry)
+                requested_qty = self.risk.size_position(state, signal, entry_price=expected_entry)
+                qty = requested_qty * self.execution_assumptions.entry_fill_ratio
                 if qty <= 0:
                     del pending[symbol]
                     continue
                 fill, position = self.execution.entry_from_bar(signal, bar, qty)
+                apply_execution_cost(state, fill)
                 position.entry_bar_index = global_index
                 position.last_processed_candle = timestamp
                 state.positions[position.position_id] = position
@@ -2323,6 +2455,9 @@ class BacktestRunner:
                         "timestamp": timestamp.isoformat(),
                         "price": fill.execution_price,
                         "qty": qty,
+                        "requested_qty": requested_qty,
+                        "fill_ratio": self.execution_assumptions.entry_fill_ratio,
+                        "entry_delay_bars": self.execution_assumptions.entry_delay_bars,
                     }
                 )
                 del pending[symbol]
@@ -2335,7 +2470,7 @@ class BacktestRunner:
                 if permanent_halt
                 else max(0, self.config.max_positions - len(state.positions) - len(pending))
             )
-            if available_slots > 0:
+            if available_slots > 0 and trading_enabled:
                 candidates: list[Signal] = []
                 daily_members = universe_by_day.get(timestamp.date().isoformat())
                 for symbol, frame in prepared.items():
@@ -2345,7 +2480,15 @@ class BacktestRunner:
                     if row is None or symbol in pending:
                         continue
                     frame_index = frame_indices[symbol][timestamp]
-                    signal = signal_at(frame, frame_index, symbol, self.config)
+                    signal, evaluation = signal_evaluation_at(frame, frame_index, symbol, self.config)
+                    decision_rows.append({
+                        "timestamp": timestamp.isoformat(),
+                        "symbol": symbol,
+                        "passed": bool(evaluation.passed),
+                        "reasons": json.dumps(list(evaluation.reasons), separators=(",", ":")),
+                        "score": evaluation.score,
+                        "risk_reason": evaluation.risk_reason,
+                    })
                     if signal is None:
                         continue
                     if symbol in cooldown_until and timestamp < cooldown_until[symbol]:
@@ -2357,25 +2500,38 @@ class BacktestRunner:
                 for signal in rank_signals(candidates):
                     if len(pending) >= self.config.max_positions - len(state.positions):
                         break
-                    allowed, _reason = self.risk.can_open(state, signal, timestamp=timestamp)
+                    allowed, risk_reason = self.risk.can_open(state, signal, timestamp=timestamp)
                     if allowed:
-                        pending[signal.symbol] = signal
+                        pending[signal.symbol] = (
+                            signal,
+                            global_index + 1 + self.execution_assumptions.entry_delay_bars,
+                        )
+                    else:
+                        decision_rows.append({
+                            "timestamp": timestamp.isoformat(),
+                            "symbol": signal.symbol,
+                            "passed": False,
+                            "reasons": "[]",
+                            "score": signal.score,
+                            "risk_reason": risk_reason,
+                        })
 
             mark_to_market(state, prices)
-            equity_rows.append(
-                {
-                    "timestamp": timestamp,
-                    "equity": state.equity,
-                    "cash": state.cash,
-                    "realized_pnl": state.realized_total,
-                    "fees": state.fees,
-                    "funding": state.funding,
-                    "open_positions": len(state.positions),
-                    "gross_notional": state.gross_notional,
-                    "open_risk": state.open_risk,
-                    "drawdown": state.drawdown,
-                }
-            )
+            if trading_enabled:
+                equity_rows.append(
+                    {
+                        "timestamp": timestamp,
+                        "equity": state.equity,
+                        "cash": state.cash,
+                        "realized_pnl": state.realized_total,
+                        "fees": state.fees,
+                        "funding": state.funding,
+                        "open_positions": len(state.positions),
+                        "gross_notional": state.gross_notional,
+                        "open_risk": state.open_risk,
+                        "drawdown": state.drawdown,
+                    }
+                )
             # MAX_DRAWDOWN has no expiry. Once all positions are flat, later
             # market bars cannot change accounting or restore eligibility.
             if permanent_halt:
@@ -2388,6 +2544,7 @@ class BacktestRunner:
                 symbol: float(frame.iloc[-1]["close"]) for symbol, frame in prepared.items() if not frame.empty
             }
             mark_to_market(state, final_prices)
+        self.last_decisions = pd.DataFrame(decision_rows)
         return state, pd.DataFrame(equity_rows)
 
 
@@ -2408,6 +2565,7 @@ def calculate_report(
     open_net_pnl = open_realized_pnl + open_unrealized_pnl
     fees = float(getattr(state, "fees", 0.0))
     funding = float(getattr(state, "funding", 0.0))
+    execution_costs = float(getattr(state, "execution_costs", 0.0))
 
     risk_limit_violations = 0
     if not equity_curve.empty:
@@ -2435,6 +2593,9 @@ def calculate_report(
             "open_positions": len(open_positions),
             "fees": fees,
             "funding": funding,
+            "execution_costs": execution_costs,
+            "gross_pnl_before_costs": portfolio_net_pnl + fees + funding + execution_costs,
+            "settlement_asset": config.settlement_asset,
             "final_equity": final_equity,
             "accounting_error": accounting_error,
             "risk_limit_violations": risk_limit_violations,
@@ -2468,6 +2629,9 @@ def calculate_report(
         "open_positions": len(open_positions),
         "fees": fees,
         "funding": funding,
+        "execution_costs": execution_costs,
+        "gross_pnl_before_costs": portfolio_net_pnl + fees + funding + execution_costs,
+        "settlement_asset": config.settlement_asset,
         "final_equity": final_equity,
         "accounting_error": accounting_error,
         "risk_limit_violations": risk_limit_violations,
@@ -2518,6 +2682,7 @@ class SQLiteLedger:
                     realized_pnl REAL NOT NULL DEFAULT 0,
                     fees REAL NOT NULL DEFAULT 0,
                     funding REAL NOT NULL DEFAULT 0,
+                    execution_costs REAL NOT NULL DEFAULT 0,
                     open_positions INTEGER NOT NULL DEFAULT 0,
                     gross_notional REAL NOT NULL DEFAULT 0,
                     open_risk REAL NOT NULL DEFAULT 0,
@@ -2635,8 +2800,28 @@ class SQLiteLedger:
                     channel TEXT NOT NULL,
                     message TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS notification_outbox (
+                    outbox_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_key TEXT NOT NULL UNIQUE,
+                    notification_kind TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS market_candles (
+                    symbol TEXT NOT NULL,
+                    timestamp TEXT NOT NULL,
+                    open REAL NOT NULL,
+                    high REAL NOT NULL,
+                    low REAL NOT NULL,
+                    close REAL NOT NULL,
+                    volume REAL NOT NULL,
+                    PRIMARY KEY(symbol, timestamp)
+                );
+                CREATE INDEX IF NOT EXISTS ix_market_candles_symbol_time
+                    ON market_candles(symbol, timestamp DESC);
                 """
             )
+            self._ensure_notification_outbox_schema(connection)
             self._ensure_accounting_columns(connection)
             row = connection.execute("SELECT id FROM wallet WHERE id = 1").fetchone()
             if row is None:
@@ -2649,6 +2834,39 @@ class SQLiteLedger:
             self._backfill_accounting_snapshot(connection)
 
     @staticmethod
+    def _ensure_notification_outbox_schema(connection: sqlite3.Connection) -> None:
+        """Upgrade the legacy timestamp cursor outbox without losing queued events."""
+
+        columns = {
+            str(row[1])
+            for row in connection.execute("PRAGMA table_info(notification_outbox)").fetchall()
+        }
+        if "outbox_sequence" in columns:
+            return
+
+        connection.execute("ALTER TABLE notification_outbox RENAME TO notification_outbox_legacy")
+        connection.execute(
+            """
+            CREATE TABLE notification_outbox (
+                outbox_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT NOT NULL UNIQUE,
+                notification_kind TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO notification_outbox(event_key,notification_kind,message,created_at)
+            SELECT event_key,notification_kind,message,created_at
+            FROM notification_outbox_legacy
+            ORDER BY created_at,event_key
+            """
+        )
+        connection.execute("DROP TABLE notification_outbox_legacy")
+
+    @staticmethod
     def _ensure_accounting_columns(connection: sqlite3.Connection) -> None:
         """Add balance/equity fields without rewriting an existing paper DB."""
 
@@ -2659,6 +2877,7 @@ class SQLiteLedger:
                 "realized_pnl": "REAL NOT NULL DEFAULT 0",
                 "fees": "REAL NOT NULL DEFAULT 0",
                 "funding": "REAL NOT NULL DEFAULT 0",
+                "execution_costs": "REAL NOT NULL DEFAULT 0",
                 "open_positions": "INTEGER NOT NULL DEFAULT 0",
                 "gross_notional": "REAL NOT NULL DEFAULT 0",
                 "open_risk": "REAL NOT NULL DEFAULT 0",
@@ -2936,7 +3155,7 @@ class SQLiteLedger:
                 """
                 UPDATE wallet
                 SET cash = ?, equity = ?, unrealized_pnl = ?, realized_pnl = ?,
-                    fees = ?, funding = ?, open_positions = ?, gross_notional = ?,
+                    fees = ?, funding = ?, execution_costs = ?, open_positions = ?, gross_notional = ?,
                     open_risk = ?, updated_at = ?
                 WHERE id = 1
                 """,
@@ -2947,6 +3166,7 @@ class SQLiteLedger:
                     state.realized_total,
                     state.fees,
                     state.funding,
+                    state.execution_costs,
                     len(state.positions),
                     state.gross_notional,
                     state.open_risk,
@@ -2961,7 +3181,7 @@ class SQLiteLedger:
     def load_state(self) -> PortfolioState:
         with self.connection_scope() as connection:
             wallet = connection.execute(
-                "SELECT initial_capital, cash, equity, unrealized_pnl FROM wallet WHERE id = 1"
+                "SELECT initial_capital, cash, equity, unrealized_pnl, execution_costs FROM wallet WHERE id = 1"
             ).fetchone()
             if wallet is None:
                 raise DataQualityError("wallet kaydı yok")
@@ -2970,6 +3190,7 @@ class SQLiteLedger:
                 float(wallet[1]),
                 unrealized_pnl=float(wallet[3] or 0.0),
                 equity=float(wallet[2] or 0.0),
+                execution_costs=float(wallet[4] or 0.0),
             )
             totals = connection.execute(
                 """
@@ -3089,6 +3310,49 @@ class SQLiteLedger:
                 (key, json.dumps(value, default=str)),
             )
 
+    def notification_incident_event_key(self, kind: str, occurred_at: Any) -> str:
+        """Return one stable event key until the incident is explicitly resolved."""
+        normalized_kind = str(kind).strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", normalized_kind):
+            raise ValueError("bildirim arıza türü geçersiz")
+        state_key = f"notification_incident:{normalized_kind}"
+        with self.connection_scope() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT state_value FROM bot_state WHERE state_key=?",
+                (state_key,),
+            ).fetchone()
+            if row is not None:
+                try:
+                    current = json.loads(row["state_value"])
+                except (TypeError, json.JSONDecodeError):
+                    current = None
+                if isinstance(current, dict):
+                    event_key = current.get("event_key")
+                    if isinstance(event_key, str) and event_key.startswith(f"incident:{normalized_kind}:"):
+                        return event_key
+            started_at = utc_timestamp(occurred_at).strftime("%Y%m%dT%H%M%SZ")
+            event_key = f"incident:{normalized_kind}:{started_at}:{uuid.uuid4().hex[:12]}"
+            connection.execute(
+                """
+                INSERT INTO bot_state(state_key, state_value) VALUES(?,?)
+                ON CONFLICT(state_key) DO UPDATE SET state_value=excluded.state_value
+                """,
+                (state_key, json.dumps({"event_key": event_key, "started_at": started_at})),
+            )
+            return event_key
+
+    def resolve_notification_incident(self, kind: str) -> bool:
+        normalized_kind = str(kind).strip().lower()
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", normalized_kind):
+            raise ValueError("bildirim arıza türü geçersiz")
+        with self.connection_scope() as connection:
+            cursor = connection.execute(
+                "DELETE FROM bot_state WHERE state_key=?",
+                (f"notification_incident:{normalized_kind}",),
+            )
+            return cursor.rowcount == 1
+
     def save_bot_health(self, health: BotHealth) -> None:
         with self.connection_scope() as connection:
             connection.execute(
@@ -3177,6 +3441,51 @@ class SQLiteLedger:
                 "INSERT OR IGNORE INTO alert_events(event_key,sent_at,channel,message) VALUES(?,?,?,?)",
                 (event_key, datetime.now(timezone.utc).isoformat(), channel, message),
             )
+
+    def queue_notification(self, event_key: str, notification_kind: str, message: str) -> bool:
+        with self.connection_scope() as connection:
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO notification_outbox(event_key,notification_kind,message,created_at) VALUES(?,?,?,?)",
+                (event_key, notification_kind, message, datetime.now(timezone.utc).isoformat()),
+            )
+            return cursor.rowcount == 1
+
+    def save_market_candles(self, frames: dict[str, pd.DataFrame], keep_per_symbol: int = 2000) -> None:
+        keep = max(100, min(int(keep_per_symbol), 10_000))
+        with self.connection_scope() as connection:
+            for symbol, frame in frames.items():
+                if frame.empty:
+                    continue
+                rows = []
+                for _, candle in frame.tail(500).iterrows():
+                    rows.append((
+                        normalize_exchange_symbol(symbol),
+                        utc_timestamp(candle["timestamp"]).isoformat(),
+                        float(candle["open"]),
+                        float(candle["high"]),
+                        float(candle["low"]),
+                        float(candle["close"]),
+                        float(candle.get("volume", 0.0)),
+                    ))
+                connection.executemany(
+                    """
+                    INSERT INTO market_candles(symbol,timestamp,open,high,low,close,volume)
+                    VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(symbol,timestamp) DO UPDATE SET
+                        open=excluded.open,high=excluded.high,low=excluded.low,
+                        close=excluded.close,volume=excluded.volume
+                    """,
+                    rows,
+                )
+                connection.execute(
+                    """
+                    DELETE FROM market_candles
+                    WHERE symbol=? AND timestamp NOT IN (
+                        SELECT timestamp FROM market_candles WHERE symbol=? ORDER BY timestamp DESC LIMIT ?
+                    )
+                    """,
+                    (normalize_exchange_symbol(symbol), normalize_exchange_symbol(symbol), keep),
+                )
 
     def update_position_snapshot(self, position: Position) -> None:
         """Persist mutable open-position fields without creating a ledger event.
@@ -3347,13 +3656,15 @@ class SQLiteLedger:
 def report_to_text(report: Mapping[str, Any]) -> str:
     pf = report.get("profit_factor")
     pf_text = "∞" if pf == math.inf else ("N/A" if pf is None else f"{pf:.2f}")
+    settlement = str(report.get("settlement_asset") or "QUOTE").upper()
     return (
-        f"Trades: {report.get('trades', 0)} | Closed net: {report.get('net_pnl', 0.0):+.2f} USDT | "
+        f"Trades: {report.get('trades', 0)} | Closed net: {report.get('net_pnl', 0.0):+.2f} {settlement} | "
         f"Portfolio MTM: {report.get('portfolio_net_pnl', 0.0):+.2f} | "
         f"Win rate: {report.get('win_rate', 0.0) * 100:.1f}% | PF: {pf_text} | "
         f"Expectancy: {report.get('expectancy', 0.0):+.2f} | "
         f"Max DD: {report.get('max_drawdown', 0.0) * 100:.2f}% | "
         f"Fees: {report.get('fees', 0.0):.2f} | Funding: {report.get('funding', 0.0):+.2f} | "
+        f"Spread/slippage: {report.get('execution_costs', 0.0):.2f} | "
         f"Open: {report.get('open_positions', 0)} ({report.get('open_net_pnl', 0.0):+.2f}) | "
         f"Final equity: {report.get('final_equity', 0.0):.2f} | "
         f"Reconcile: {report.get('accounting_error', 0.0):+.6f}"

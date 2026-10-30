@@ -21,10 +21,11 @@ public sealed class WorkspaceService(IDbContextFactory<ApplicationDbContext> dbF
         var workspace = new Workspace { Name = $"{baseName} çalışma alanı", Slug = slug, BillingEmail = email };
         db.Workspaces.Add(workspace);
         db.WorkspaceMemberships.Add(new WorkspaceMembership { WorkspaceId = workspace.Id, UserId = userId, Role = WorkspaceRole.Owner });
+        var user = await db.Users.SingleAsync(x => x.Id == userId, cancellationToken);
+        user.ActiveWorkspaceId = workspace.Id;
         var paper = await db.SubscriptionPlans.SingleAsync(x => x.Code == "PAPER", cancellationToken);
         var now = DateTimeOffset.UtcNow;
         db.WorkspaceSubscriptions.Add(new WorkspaceSubscription { WorkspaceId = workspace.Id, SubscriptionPlanId = paper.Id, State = SubscriptionState.Active, PeriodStart = now, PeriodEnd = DateTimeOffset.MaxValue });
-        db.EngineInstances.Add(new EngineInstance { WorkspaceId = workspace.Id, State = EngineState.Stopped, BaseUrl = "http://127.0.0.1:8765", DatabasePath = $"workspaces/{workspace.Id:N}/paper.db" });
         await db.SaveChangesAsync(cancellationToken);
         return new(workspace.Id, workspace.Name, workspace.Slug, WorkspaceRole.Owner);
     }
@@ -35,11 +36,29 @@ public sealed class WorkspaceService(IDbContextFactory<ApplicationDbContext> dbF
         return await GetPrimaryQuery(db, userId).FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<WorkspaceSummary>> ListAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        return await GetPrimaryQuery(db, userId).ToListAsync(cancellationToken);
+    }
+
+    public async Task SelectAsync(string userId, Guid workspaceId, CancellationToken cancellationToken = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var allowed = await db.WorkspaceMemberships.IgnoreQueryFilters()
+            .AnyAsync(x => x.UserId == userId && x.WorkspaceId == workspaceId && x.IsActive && x.Workspace!.IsActive, cancellationToken);
+        if (!allowed) throw new UnauthorizedAccessException("Bu çalışma alanını seçme yetkiniz yok.");
+        var user = await db.Users.SingleAsync(x => x.Id == userId, cancellationToken);
+        user.ActiveWorkspaceId = workspaceId;
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     private static IQueryable<WorkspaceSummary> GetPrimaryQuery(ApplicationDbContext db, string userId) =>
         from membership in db.WorkspaceMemberships.IgnoreQueryFilters()
         join workspace in db.Workspaces on membership.WorkspaceId equals workspace.Id
+        join user in db.Users on membership.UserId equals user.Id
         where membership.UserId == userId && membership.IsActive && workspace.IsActive
-        orderby membership.Role, membership.CreatedAt
+        orderby user.ActiveWorkspaceId == workspace.Id descending, membership.Role, membership.CreatedAt
         select new WorkspaceSummary(workspace.Id, workspace.Name, workspace.Slug, membership.Role);
 
     private static string Slugify(string value)

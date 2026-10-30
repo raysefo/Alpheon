@@ -1,0 +1,43 @@
+@inject IDriftAnalysisService Drift
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<DriftAnalysisPanel> Logger
+<article class="surface drift-panel" aria-labelledby="drift-title">
+    <div class="surface-head"><div><h2 id="drift-title">Sapma analizi</h2><p>Aynı strateji sürümünü ortak takvim kesitinde backtest ve paper arasında karşılaştırın.</p></div><a class="button button--ghost" href="/demo">Örnekle öğren</a></div>
+    @if (!CanAnalyze)
+    {
+        <p>Doğrulanmış işlem kanıtını kullanan sapma analizi Profesyonel rapor hakkı gerektirir. Eğitim demosunda dolu örneği inceleyebilirsiniz.</p>
+    }
+    else if (Runs.Count == 0 || Paper.Count == 0)
+    {
+        <div class="empty-state"><strong>Karşılaştırma için kanıt bekleniyor</strong>Başarılı bir backtest ve başlamış bir paper deployment gerekir. Paper dönemini kapsayan aynı sürümle backtest çalıştırın.</div>
+    }
+    else
+    {
+        <div class="drift-pickers"><label>Backtest koşusu<select @bind="runId" @bind:after="Clear" disabled="@busy"><option value="@Guid.Empty">Backtest seçin</option>@foreach (var run in Runs) { <option value="@run.Id">@run.StartAt.ToString("dd'/'MM'/'yyyy") – @run.EndAt.ToString("dd'/'MM'/'yyyy") · @run.Id.ToString("N")[..8]</option> }</select></label>
+            <label>Paper deployment<select @bind="deploymentId" @bind:after="Clear" disabled="@busy"><option value="@Guid.Empty">Paper seçin</option>@foreach (var deployment in Paper) { <option value="@deployment.Id">@deployment.Name · @deployment.SettlementAsset</option> }</select></label>
+            <button class="button" @onclick="Analyze" disabled="@(busy || runId == Guid.Empty || deploymentId == Guid.Empty)">@(busy ? "Kanıtlar doğrulanıyor…" : "Sapmayı hesapla")</button></div>
+        <p class="drift-help">Ortak aralık otomatik seçilir. Farklı sürüm, eksik yaşam döngüsü veya geçersiz işlem hash’i karşılaştırmayı engeller. Testnet dolumları mevcut emir/mutabakat ekranından incelenir.</p>
+        @if (error is not null) { <div class="error-banner" role="alert">@error</div> }
+        @if (report is not null) { <DriftResults Report="report" /> }
+    }
+</article>
+@code {
+    [Parameter] public IReadOnlyList<BacktestSummary> Backtests { get; set; } = [];
+    [Parameter] public IReadOnlyList<DeploymentSummary> Deployments { get; set; } = [];
+    [Parameter] public bool CanAnalyze { get; set; }
+    private IReadOnlyList<BacktestSummary> Runs => Backtests.Where(x => x.State == BacktestState.Succeeded).ToArray();
+    private IReadOnlyList<DeploymentSummary> Paper => Deployments.Where(x => x.Mode == DeploymentMode.Paper && x.StartedAt is not null).ToArray();
+    private Guid runId, deploymentId;
+    private bool busy;
+    private string? error;
+    private DriftAnalysisReport? report;
+    private void Clear() { report = null; error = null; }
+    private async Task Analyze()
+    {
+        Clear(); busy = true;
+        try { var context = await WorkspaceContext.RequireAsync(); report = await Drift.AnalyzeAsync(context.WorkspaceId, context.UserId, runId, deploymentId); }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException) { error = ex.Message; }
+        catch (Exception ex) { Logger.LogWarning(ex, "Sapma analizi kanıtı okunamadı."); error = "İşlem kanıtı doğrulanamadı veya motor erişilemiyor. Dosya saklama süresini ve motor kapsamını kontrol edip yeniden deneyin."; }
+        finally { busy = false; }
+    }
+}

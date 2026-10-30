@@ -1,0 +1,181 @@
+@page "/uygulama/alarmlar"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@implements IAsyncDisposable
+@using System.Globalization
+@using Microsoft.Extensions.Hosting
+@inject IPriceAlertService Alerts
+@inject ILogger<PriceAlerts> Logger
+@inject IHostApplicationLifetime HostLifetime
+
+<PageTitle>Alpheon — Fiyat alarmları</PageTitle>
+<section class="alerts-page" data-testid="price-alerts">
+    <div class="workspace-head"><div><h1>Fiyat alarmları</h1><p>Sayfa kapalıyken de izlenen, tek seferlik fiyat uyarıları.</p></div><a class="button button--ghost" href="/uygulama/akis">Alım–satım akışı</a></div>
+    @if (feedback is not null) { <p class="alert-feedback" data-success="@success.ToString().ToLowerInvariant()" role="status">@feedback</p> }
+    @if (snapshot is null) { <p role="status">Alarmlar yükleniyor…</p> }
+    else
+    {
+        <div class="alert-summary"><span><strong>@snapshot.ActiveCount</strong> aktif alarm</span><span><strong>@snapshot.UnreadCount</strong> okunmamış uyarı</span><span>Binance USDⓈ-M Futures · USDT</span></div>
+        <div class="alert-layout">
+            <article class="surface alert-create">
+                <h2>@(editing is null ? "Yeni alarm" : "Alarmı düzenle")</h2>
+                <form @onsubmit="SaveAsync" @onsubmit:preventDefault data-testid="alert-editor">
+                    <label class="alert-field"><span>Coin çifti</span><select @bind="symbol" disabled="@(busy || !snapshot.CanCreate || editing is not null)">@foreach (var item in MarketFlowSymbols.Supported) { <option value="@item">@item</option> }</select></label>
+                    <label class="alert-field"><span>Hangi fiyatta haber verilsin? (USDT)</span><input @ref="priceInput" @bind="price" inputmode="decimal" maxlength="24" placeholder="Örn. 150,25" required disabled="@(busy || !snapshot.CanCreate)" /></label>
+                    <label class="alert-field"><span>Ne zaman haber verilsin?</span><select @bind="direction" disabled="@(busy || !snapshot.CanCreate)"><option value="Above">Yukarı geçtiğinde</option><option value="Below">Aşağı geçtiğinde</option></select></label>
+                    <label class="alert-telegram"><input type="checkbox" @bind="sendTelegram" disabled="@(busy || !snapshot.CanSendTelegram || !snapshot.CanCreate)" /><span>Telegram'a da gönder</span></label>
+                    <p class="alert-hint">@snapshot.TelegramHint <a href="/uygulama/ayarlar">Bağlantı ayarları</a></p>
+                    <p class="alert-hint">Telegram için <a href="/uygulama/bildirimler">bildirim tercihleri</a>, sessiz saatler ve özet düzeni uygulanır.</p>
+                    @if (editing is not null)
+                    {
+                        <p class="alert-hint alert-edit-note" role="status">@(editStale ? "Bu alarm değişti, tetiklendi veya iptal edildi. Taslağınız korunuyor; vazgeçip güncel kaydı açın." : "Kaydettikten sonraki ilk taze fiyat yeni başlangıç olacak. Coin çifti değişmez.")</p>
+                    }
+                    <div class="alert-editor-actions">
+                        @if (editing is not null) { <button class="button button--ghost" type="button" @onclick="ResetEditor" disabled="@busy">Vazgeç</button> }
+                        <button class="button" type="submit" disabled="@(busy || !snapshot.CanCreate || editStale)">@(busy ? "Kaydediliyor…" : editing is null ? "Alarm oluştur" : "Değişiklikleri kaydet")</button>
+                    </div>
+                    @if (!snapshot.CanCreate) { <p class="alert-hint">Alarm oluşturmak için çalışma alanı sahibi, yönetici veya analist olmalısınız.</p> }
+                </form>
+                <p class="alert-explanation">Alarm ilk güncel fiyatla izlemeye başlar; fiyat seçtiğin eşiği daha sonra geçtiğinde haber verir. Emir veya işlem açmaz.</p><details class="progressive-panel"><summary>Alarmın çalışma şekli ve bağlantı kesintileri</summary><div class="progressive-panel__body"><p class="alert-explanation">Alarm, canlı fiyat akışında iki taze ve sıralı gözlem arasında eşik geçildiğinde bir kez tetiklenir. Bağlantı kopması, veri boşluğu ve yeniden başlatmadan sonra ilk taze fiyat başlangıç olur. Kesinti sırasında kaçırılan hareketler sonradan tetiklenmez. Kullanıcı başına en fazla 20 aktif alarm.</p></div></details>
+            </article>
+            <article class="surface alert-history">
+                <div class="alert-history-head"><div><h2>Alarmlarım</h2><p>Bu çalışma alanındaki kişisel alarm geçmişiniz.</p></div><label class="alert-field"><span>Durum</span><select @bind="filter" @bind:after="FilterAsync" disabled="@(busy || editing is not null)"><option value="all">Tümü</option><option value="Active">Aktif</option><option value="Triggered">Tetiklenen</option><option value="Cancelled">İptal edilen</option></select></label></div>
+                <div class="alert-list" data-testid="alert-list">
+                    @if (snapshot.Items.Count == 0) { <p class="alert-empty">Bu görünümde alarm yok.</p> }
+                    @foreach (var item in snapshot.Items)
+                    {
+                        <article class="alert-row" data-alert-id="@item.Id" data-state="@item.State" data-editing="@(editing?.Id == item.Id)" @key="item.Id">
+                            <div class="alert-row-main"><div><strong>@item.Symbol</strong><span class="alert-badge" data-state="@item.State">@State(item.State)</span>@if(item.Unread){<span class="alert-new">Yeni</span>}</div><p class="alert-threshold">@Price(item.Price) <small>USDT · @(item.Direction == PriceAlertDirection.Above ? "Yukarı geçiş" : "Aşağı geçiş")</small></p><p class="alert-meta">Oluşturuldu: @Time(item.CreatedAt)</p>
+                                @if (item.TriggeredAt is not null) { <p class="alert-observation">Gözlenen fiyat: <strong>@Price(item.ObservedPrice)</strong> USDT · @Time(item.SourceTime)</p> }
+                                @if (item.State == PriceAlertState.Active && item.Revision != item.CreatedAt) { <p class="alert-meta">Düzenlendi: @Time(item.Revision)</p> }
+                                @if (item.RearmedFromId is not null) { <p class="alert-meta">Önceki uyarıdan yeniden kuruldu.</p> }
+                                @if (item.RearmedAlertId is not null) { <p class="alert-meta">Bu uyarıdan yeni bir alarm kuruldu.</p> }
+                                <p class="alert-delivery" data-delivery="@item.TelegramState">@Delivery(item)</p>
+                            </div>
+                            <div class="alert-row-actions">
+                                @if (item.State == PriceAlertState.Active)
+                                {
+                                    @if (snapshot.CanCreate) { <button class="button button--ghost" type="button" @onclick="() => EditAsync(item)" disabled="@busy" aria-label="@(item.Symbol + " alarmını düzenle")">Düzenle</button> }
+                                    <button class="button button--ghost" type="button" @onclick="() => CancelAsync(item.Id)" disabled="@busy" aria-label="@(item.Symbol + " alarmını iptal et")">İptal et</button>
+                                }
+                                @if (item.State == PriceAlertState.Triggered && item.RearmedAlertId is null && snapshot.CanCreate)
+                                {
+                                    <button class="button button--ghost" type="button" @onclick="() => RearmAsync(item.Id)" disabled="@(busy || editing is not null)" aria-label="@(item.Symbol + " alarmını yeniden kur")">Yeniden kur</button>
+                                }
+                                @if(item.Unread){<button class="button button--ghost" type="button" @onclick="() => ReadAsync(item.Id)" disabled="@busy">Okundu</button>}
+                            </div>
+                        </article>
+                    }
+                </div>
+                <nav class="alert-pager" aria-label="Alarm sayfaları"><span>@snapshot.TotalCount kayıt · @snapshot.Page / @snapshot.TotalPages</span><div><button class="button button--ghost" type="button" @onclick="PreviousAsync" disabled="@(busy || editing is not null || snapshot.Page <= 1)">Geri</button><button class="button button--ghost" type="button" @onclick="NextAsync" disabled="@(busy || editing is not null || snapshot.Page >= snapshot.TotalPages)">İleri</button></div></nav>
+            </article>
+        </div>
+        @if (snapshot.ActiveCount > 0)
+        {
+            <div class="alert-sources" aria-label="Alarm veri kaynakları">@if(snapshot.Sources.Count == 0){<p>İlk taze piyasa verisi bekleniyor.</p>}@foreach(var source in snapshot.Sources){<p data-healthy="@source.Healthy"><strong>@source.Symbol</strong> · @source.Message @if(source.Price is not null){<span>· @Price(source.Price) USDT · @Time(source.SourceTime)</span>}</p>}</div>
+        }
+    }
+</section>
+
+@code {
+    private PriceAlertPage? snapshot;
+    private string symbol = "SOLUSDT", price = "", filter = "all";
+    private PriceAlertDirection direction;
+    private bool sendTelegram, busy, success;
+    private string? feedback;
+    private PriceAlertItem? editing;
+    private bool editStale;
+    private ElementReference priceInput;
+    private int page = 1;
+    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenRegistration shutdown;
+    private Task? refresh;
+
+    protected override async Task OnInitializedAsync()
+    {
+        shutdown = HostLifetime.ApplicationStopping.Register(() => lifetime.Cancel());
+        await LoadAsync();
+        if (!lifetime.IsCancellationRequested) refresh = RefreshAsync();
+    }
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var result = await Alerts.GetAsync(filter == "all" ? null : Enum.Parse<PriceAlertState>(filter), page, lifetime.Token);
+            snapshot = result; page = result.Page;
+            if (!result.CanSendTelegram) sendTelegram = false;
+            if (editing is not null) editStale = !result.CanCreate || !result.Items.Any(x => x.Id == editing.Id && x.State == PriceAlertState.Active && x.Revision == editing.Revision);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) { Logger.LogError(error, "Fiyat alarmları yüklenemedi."); feedback = "Alarmlar yüklenemedi. Bağlantıyı kontrol edip yeniden deneyin."; success = false; }
+    }
+    private async Task RefreshAsync()
+    {
+        try { using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3)); while (await timer.WaitForNextTickAsync(lifetime.Token)) await InvokeAsync(async () => { if (!busy) { await LoadAsync(); StateHasChanged(); } }); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (lifetime.IsCancellationRequested) { }
+    }
+    private async Task EditAsync(PriceAlertItem item)
+    {
+        if (busy || snapshot?.CanCreate != true || item.State != PriceAlertState.Active) return;
+        editing = item; editStale = false; symbol = item.Symbol; price = Price(item.Price);
+        direction = item.Direction; sendTelegram = item.TelegramRequested && snapshot.CanSendTelegram;
+        feedback = null;
+        await priceInput.FocusAsync();
+    }
+    private void ResetEditor() { editing = null; editStale = false; price = ""; sendTelegram = false; }
+    private async Task SaveAsync()
+    {
+        if (editStale) return;
+        if (!decimal.TryParse(price.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value)) { feedback = "Geçerli bir eşik fiyatı girin."; success = false; return; }
+        var target = editing;
+        await RunAsync(async () =>
+        {
+            if (target is null) { await Alerts.CreateAsync(symbol, value, direction, sendTelegram, lifetime.Token); page = 1; filter = "all"; }
+            else await Alerts.UpdateAsync(target.Id, target.Revision, value, direction, sendTelegram, lifetime.Token);
+            ResetEditor();
+        }, target is null ? "Alarm kaydedildi. İlk taze fiyattan itibaren izlenecek." : "Alarm güncellendi. İlk taze fiyat yeni başlangıç olacak.");
+    }
+    private Task RearmAsync(Guid id) => RunAsync(async () => { await Alerts.RearmAsync(id, lifetime.Token); page = 1; filter = "all"; }, "Alarm yeniden kuruldu. Önceki uyarı ve teslim geçmişi korundu; ilk taze fiyat yeni başlangıç olacak.");
+    private Task CancelAsync(Guid id) => RunAsync(() => Alerts.CancelAsync(id, lifetime.Token), "Alarm iptal edildi.");
+    private Task ReadAsync(Guid id) => RunAsync(() => Alerts.MarkReadAsync(id, lifetime.Token), "Uyarı okundu olarak işaretlendi.");
+    private async Task RunAsync(Func<Task> action, string text)
+    {
+        if (busy) return;
+        busy = true; feedback = null;
+        try { await action(); feedback = text; success = true; await LoadAsync(); }
+        catch (PriceAlertValidationException error) { feedback = error.Message; success = false; await LoadAsync(); }
+        catch (UnauthorizedAccessException) { feedback = "Bu çalışma alanında işlem yapma yetkiniz yok."; success = false; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) { Logger.LogError(error, "Fiyat alarmı kaydedilemedi."); feedback = "İşlem tamamlanamadı. Lütfen yeniden deneyin."; success = false; }
+        finally { busy = false; }
+    }
+    private async Task FilterAsync() { page = 1; await LoadAsync(); }
+    private async Task PreviousAsync() { page--; await LoadAsync(); }
+    private async Task NextAsync() { page++; await LoadAsync(); }
+    private static string Price(decimal? value) => value?.ToString("0.########", CultureInfo.GetCultureInfo("tr-TR")) ?? "—";
+    private static string Time(DateTimeOffset? value) => value is null ? "—" : TimeZoneInfo.ConvertTime(value.Value, TimeZoneInfo.FindSystemTimeZoneById("Europe/Istanbul")).ToString("dd'/'MM'/'yyyy HH:mm:ss", CultureInfo.GetCultureInfo("tr-TR"));
+    private static string State(PriceAlertState value) => value switch { PriceAlertState.Active => "Aktif", PriceAlertState.Triggered => "Tetiklendi", _ => "İptal edildi" };
+    private static string Delivery(PriceAlertItem item) => !item.TelegramRequested ? "Bildirim: Uygulama içi" :
+        item.State == PriceAlertState.Active ? "Telegram açık · Tetiklenme bekleniyor" : item.State == PriceAlertState.Cancelled ? "Telegram gönderimi iptal edildi" :
+        item.TelegramErrorCode switch
+        {
+            "connection_changed" or "connection_unavailable" => "Telegram gönderilmedi · Bağlantı değişti veya kullanılamıyor",
+            "membership_changed" => "Telegram gönderilmedi · Çalışma alanı yetkisi değişti",
+            "disabled_by_preference" => "Telegram gönderilmedi · Bildirim tercihi kapalı",
+            "quiet_hours" => "Telegram bekliyor · Sessiz saatler",
+            "digest_scheduled" => "Telegram bekliyor · Toplu özet",
+            _ => item.TelegramState switch
+            {
+                TelegramDeliveryState.Delivered => "Telegram teslim edildi · " + Time(item.DeliveredAt),
+                TelegramDeliveryState.Failed => "Telegram teslim edilemedi · Bağlantı ayarlarını kontrol edin",
+                TelegramDeliveryState.BlockedByPlan => "Telegram gönderilmedi · Plan uygun değil",
+                TelegramDeliveryState.Cancelled => "Telegram gönderimi iptal edildi",
+                TelegramDeliveryState.RetryScheduled => "Telegram bekliyor · Yeniden denenecek",
+                _ => "Telegram gönderim kuyruğunda"
+            }
+        };
+    public async ValueTask DisposeAsync() { shutdown.Dispose(); await lifetime.CancelAsync(); if (refresh is not null) await refresh; lifetime.Dispose(); }
+}

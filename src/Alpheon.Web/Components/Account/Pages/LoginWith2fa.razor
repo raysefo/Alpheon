@@ -1,4 +1,4 @@
-﻿@page "/Account/LoginWith2fa"
+@page "/Account/LoginWith2fa"
 
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
@@ -12,7 +12,6 @@
 <PageTitle>Alpheon — İki adımlı doğrulama</PageTitle>
 
 <h1>İki adımlı doğrulama</h1>
-<hr />
 <StatusMessage Message="@message" />
 <p>Hesabınız doğrulama uygulamasıyla korunuyor. Uygulamadaki kodu aşağıya girin.</p>
 <div class="row">
@@ -22,19 +21,19 @@
             <input type="hidden" name="RememberMe" value="@RememberMe" />
             <DataAnnotationsValidator />
             <ValidationSummary class="text-danger" role="alert" />
-            <div class="form-floating mb-3">
-                <InputText @bind-Value="Input.TwoFactorCode" id="Input.TwoFactorCode" class="form-control" autocomplete="off" />
+            <div class="field">
                 <label for="Input.TwoFactorCode" class="form-label">Doğrulama kodu</label>
+                <InputText @bind-Value="Input.TwoFactorCode" id="Input.TwoFactorCode" class="form-control" inputmode="numeric" autocomplete="one-time-code" />
                 <ValidationMessage For="() => Input.TwoFactorCode" class="text-danger" />
             </div>
-            <div class="checkbox mb-3">
-                <label for="remember-machine" class="form-label">
-                    <InputCheckbox @bind-Value="Input.RememberMachine" />
+            <div>
+                <label for="remember-machine" class="check">
+                    <InputCheckbox id="remember-machine" @bind-Value="Input.RememberMachine" />
                     Bu cihazı hatırla
                 </label>
             </div>
             <div>
-                <button type="submit" class="w-100 btn btn-lg btn-primary">Giriş yap</button>
+                <button type="submit" class="button auth-submit">Giriş yap</button>
             </div>
         </EditForm>
     </div>
@@ -63,7 +62,7 @@
 
         // Ensure the user has gone through the username & password screen first
         user = await SignInManager.GetTwoFactorAuthenticationUserAsync() ??
-            throw new InvalidOperationException("Unable to load two-factor authentication user.");
+            throw new InvalidOperationException("İki aşamalı doğrulama kullanıcısı yüklenemedi.");
     }
 
     private async Task OnValidSubmitAsync()

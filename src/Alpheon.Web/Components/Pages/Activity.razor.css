@@ -1,0 +1,26 @@
+.activity-surface { min-inline-size: 0; }
+.activity-tools { display: flex; flex-wrap: wrap; gap: 0.45rem 0.75rem; align-items: center; margin-block: 0.75rem; }
+.activity-tools label { color: var(--app-muted); font-size: 0.8125rem; font-weight: 700; }
+.activity-tools select { min-block-size: 2.75rem; max-inline-size: 100%; border: 1px solid var(--app-line); border-radius: 0.7rem; background: var(--app-surface); color: var(--app-ink); padding-inline: 0.75rem; font: inherit; font-size: 1rem; }
+.activity-list { display: grid; margin-block-start: 0.75rem; }
+.activity-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.65rem; align-items: start; padding-block: 0.85rem; border-block-end: 1px solid var(--app-line); }
+.activity-row:last-child { border-block-end: 0; }
+.activity-dot { inline-size: 0.55rem; block-size: 0.55rem; margin-block-start: 0.3rem; border-radius: 50%; background: var(--app-accent-deep); box-shadow: 0 0 0 0.24rem oklch(0.91 0.055 165); }
+.activity-row div, .activity-row strong, .activity-row span, .activity-row small { display: block; min-inline-size: 0; }
+.activity-row strong { color: var(--app-ink); font-size: 0.8125rem; }
+.activity-row span { margin-block-start: 0.2rem; overflow-wrap: anywhere; color: var(--app-muted); font-size: 0.8125rem; }
+.activity-row small { margin-block-start: 0.18rem; color: var(--app-subtle); font: 0.8125rem/1.35 var(--font-mono); }
+.activity-row time { grid-column: 2; color: var(--app-muted); font: 0.8125rem/1.4 var(--font-mono); }
+.activity-pagination { display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center; justify-content: space-between; margin-block-start: 1rem; }
+.activity-pagination button { min-block-size: 2.75rem; }
+.activity-pagination span { color: var(--app-muted); font: 0.8125rem/1.4 var(--font-mono); }
+@media (min-width: 48rem) {
+  .activity-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+  .activity-row time { grid-column: auto; }
+}
+.activity-reference { margin-block-start: .35rem; }
+.activity-reference summary { display: flex; align-items: center; min-block-size: 2.75rem; cursor: pointer; color: var(--app-muted); font-size: .875rem; }
+.activity-reference summary::before { content: "+"; margin-inline-end: .5rem; }
+.activity-reference[open] summary::before { content: "−"; }
+.activity-reference small { overflow-wrap: anywhere; }
+.activity-reference summary:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }

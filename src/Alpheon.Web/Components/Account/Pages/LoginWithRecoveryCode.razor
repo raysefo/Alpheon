@@ -1,4 +1,4 @@
-﻿@page "/Account/LoginWithRecoveryCode"
+@page "/Account/LoginWithRecoveryCode"
 
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
@@ -12,7 +12,6 @@
 <PageTitle>Alpheon — Kurtarma koduyla giriş</PageTitle>
 
 <h1>Kurtarma koduyla giriş</h1>
-<hr />
 <StatusMessage Message="@message" />
 <p>
     Kurtarma koduyla yapılan bu giriş hatırlanmaz. Sonraki girişte doğrulama uygulaması kodunu kullanmanız
@@ -23,12 +22,12 @@
         <EditForm Model="Input" FormName="login-with-recovery-code" OnValidSubmit="OnValidSubmitAsync" method="post">
             <DataAnnotationsValidator />
             <ValidationSummary class="text-danger" role="alert" />
-            <div class="form-floating mb-3">
-                <InputText @bind-Value="Input.RecoveryCode" id="Input.RecoveryCode" class="form-control" autocomplete="off" placeholder="Kurtarma kodu" />
+            <div class="field">
                 <label for="Input.RecoveryCode" class="form-label">Kurtarma kodu</label>
+                <InputText @bind-Value="Input.RecoveryCode" id="Input.RecoveryCode" class="form-control" autocomplete="off" placeholder="Kurtarma kodu" />
                 <ValidationMessage For="() => Input.RecoveryCode" class="text-danger" />
             </div>
-            <button type="submit" class="w-100 btn btn-lg btn-primary">Giriş yap</button>
+            <button type="submit" class="button auth-submit">Giriş yap</button>
         </EditForm>
     </div>
 </div>
@@ -49,7 +48,7 @@
 
         // Ensure the user has gone through the username & password screen first
         user = await SignInManager.GetTwoFactorAuthenticationUserAsync() ??
-            throw new InvalidOperationException("Unable to load two-factor authentication user.");
+            throw new InvalidOperationException("İki aşamalı doğrulama kullanıcısı yüklenemedi.");
     }
 
     private async Task OnValidSubmitAsync()

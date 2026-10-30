@@ -1,0 +1,27 @@
+@page "/karsilastirma-dogrulama"
+@layout Alpheon.Web.Components.Layout.AppLayout
+@using Alpheon.Contracts
+@using Alpheon.Web.Components
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Web
+@inject IWebHostEnvironment Environment
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<PageTitle>Grafik karşılaştırma doğrulaması · Alpheon</PageTitle>
+<h1>Grafik karşılaştırma doğrulaması</h1>
+<p>Kaydedilmiş gerçek SOLUSDT açık piyasa işlemleri · Yerel önizleme</p>
+@if (snapshot is not null)
+{
+    <MarketChartPair Symbol="@snapshot.Symbol" Candles="snapshot.Candles" Flow="snapshot.Flow" TickSize="snapshot.TickSize" DrawingContext="flow:pair-evidence" EvidenceDiagnostics="true" />
+}
+else { <p role="alert">Doğrulama kaydı bulunamadı.</p> }
+
+@code {
+    private MarketFlowSnapshot? snapshot;
+    protected override void OnInitialized()
+    {
+        var path = Path.GetFullPath(Path.Combine(Environment.ContentRootPath, "../../.playwright-mcp/market-flow-evidence/recorded-snapshot.json"));
+        try { snapshot = JsonSerializer.Deserialize<MarketFlowSnapshot>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+        catch (Exception ex) when (ex is IOException or JsonException) { }
+    }
+}

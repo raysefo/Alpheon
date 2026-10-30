@@ -1,0 +1,12 @@
+.team-grid { align-items: start; }
+.team-row { gap: 0.6rem; }
+.team-row select { min-block-size: 2.75rem; padding-inline: 0.65rem; border: 1px solid var(--app-line); border-radius: 0.65rem; background: var(--app-surface); color: var(--app-ink); }
+.form-stack { display: grid; gap: 0.85rem; margin-block-start: 1rem; }
+.field { display: grid; gap: 0.4rem; color: var(--app-muted); font-size: 0.8125rem; }
+.field input, .field select, .invite-result input { inline-size: 100%; min-block-size: 2.75rem; padding-inline: 0.75rem; border: 1px solid var(--app-line); border-radius: 0.75rem; background: var(--app-surface); color: var(--app-ink); }
+.invite-result { display: grid; gap: 0.55rem; margin-block-start: 1rem; padding: 0.8rem; border-radius: 0.8rem; background: oklch(0.94 0.04 165); }
+.invite-result p { margin: 0; color: var(--app-muted); font-size: 0.8125rem; }
+.mini-action--danger { color: oklch(0.48 0.16 25); }
+.studio-message { margin-block-start: 1rem; padding: 0.75rem; border-radius: 0.75rem; background: oklch(0.94 0.045 25); color: oklch(0.43 0.13 25); font-size: 0.8125rem; }
+.studio-message[data-success="true" i] { background: oklch(0.92 0.05 165); color: oklch(0.36 0.1 165); }
+@media (min-width: 48rem) { .team-row { grid-template-columns: minmax(0,1fr) auto auto; align-items: center; } }

@@ -1,29 +1,1472 @@
 @page "/uygulama/strateji"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
 @inject IEngineClient Engine
+@inject IStrategyCatalogService Strategies
+@inject IInstrumentCatalogService Instruments
+@inject IStrategyOperationsService Operations
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject IEntitlementService Entitlements
+@inject IBillingPortalService Billing
+@inject IOperationalHealthService OperationalHealth
+@inject ILogger<StrategyLab> Logger
 
-<PageTitle>Alpheon — Strateji laboratuvarı</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Strateji laboratuvarı</p><h1>Strateji adayını kontrol grubuyla karşılaştır.</h1><p>1H + 4H profilini aynı veri kesiminde ve maliyet sonrası sonuçla birlikte değerlendir.</p></div><span class="badge @(Accepted?"badge--good":"badge--bad")">@(Accepted?"Sağlamlık suite’ine kabul":"Paper adayı değil")</span></div>
-@if(comparison is null){<div class="page-loading">Aynı-kesit karşılaştırması okunuyor…</div>}else if(!comparison.Available){<div class="error-banner">@(comparison.Status ?? "Karşılaştırma raporu bulunamadı.")</div>}else{
-<article class="surface"><div class="surface-head"><div><h2>Aynı-kesit karşılaştırması</h2><p>@Generated · @DataRange</p></div></div><div class="strategy-compare">
-    <StrategyProfileCard Name="1H + 4H aday V2" Kind="ADAY" Trades='@Metric("candidate_v2_1h_4h","trades")' NetPnl='@Metric("candidate_v2_1h_4h","net_pnl")' ProfitFactor='@Metric("candidate_v2_1h_4h","profit_factor")' Expectancy='@Metric("candidate_v2_1h_4h","expectancy")' WinRate='@Metric("candidate_v2_1h_4h","win_rate")' Drawdown='@Metric("candidate_v2_1h_4h","max_drawdown")' />
-    <StrategyProfileCard Name="4H kontrol grubu" Kind="KONTROL" Trades='@Metric("control_4h","trades")' NetPnl='@Metric("control_4h","net_pnl")' ProfitFactor='@Metric("control_4h","profit_factor")' Expectancy='@Metric("control_4h","expectancy")' WinRate='@Metric("control_4h","win_rate")' Drawdown='@Metric("control_4h","max_drawdown")' />
-</div></article>
-<div class="workspace-grid"><article class="surface"><div class="surface-head"><div><h2>Doğru yorum</h2><p>İşlem sayısı tek başına başarı değildir</p></div></div><div class="timeline"><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Aday daha az işlem üretti</h3><p>69 işleme karşı kontrol 77 işlem üretti; hedeflenen sıklık artışı oluşmadı.</p></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Maliyet sonrası avantaj yok</h3><p>Adayın net PnL ve beklentisi negatif; kontrol pozitif olsa da PF 1,20 kapısını geçemiyor.</p></div></div><div class="timeline-item"><span class="timeline-dot"></span><div><h3>Asıl arıza stop dağılımında</h3><p>Adayda 40 stop yaklaşık −384 USDT üretirken trailing çıkışlar yaklaşık +348 USDT sağlıyor. Giriş kalitesi ve stop ölçeği birlikte yeniden tasarlanmalı.</p></div></div></div></article>
-<article class="surface"><div class="surface-head"><div><h2>Kabul kapıları</h2><p>Üç yıllık sonuç</p></div></div><div class="gate-list">@foreach(var check in Checks){<div class="gate-row"><span>@CheckLabel(check.Key)</span><span class="gate-icon" data-pass="@check.Value.ToString().ToLowerInvariant()"></span></div>}</div></article></div>}
+<PageTitle>Alpheon — Strateji Stüdyosu</PageTitle>
+
+<div class="strategy-experience" data-guided="@guidedMode.ToString().ToLowerInvariant()">
+<div class="workspace-head strategy-head">
+    <div><h1>Strateji</h1><p>Adım adım bir strateji hazırla, geçmiş verilerle test et ve sanal parayla dene.</p></div>
+    <div class="workspace-actions">
+        @if (savedStrategies.Count > 0) { <button class="button button--ghost" type="button" @onclick="ShowSavedStrategies" disabled="@saving">Stratejilerim ve testlerim</button> }
+        <button class="button button--ghost" type="button" @onclick="ToggleGuidedMode" disabled="@saving">@(guidedMode ? "Tüm ayarları göster" : "Adım adım görünüme dön")</button>
+    </div>
+</div>
+<p class="journey-note">Sanal para ile çalışırsın. Gerçek emir gönderilmez.</p>
+@if (!CanWrite) { <div class="error-banner" role="status"><strong>Görüntüleme erişimi.</strong> Stratejileri ve sonuçları inceleyebilirsin. Değişiklik yapmak için çalışma alanı yöneticine başvur.</div> }
+@if (guidedMode)
+{
+    <nav class="journey-steps" aria-label="Strateji hazırlama adımları">
+        @for (var step = 1; step <= 4; step++)
+        {
+            var targetStep = step;
+            <button type="button" aria-current="@(wizardStep == step ? "step" : null)" data-complete="@((highestWizardStep > step).ToString().ToLowerInvariant())" disabled="@(saving || step != wizardStep && step > highestWizardStep)" @onclick="() => VisitWizardStep(targetStep)"><span>@step</span><strong>@WizardStepLabel(step)</strong></button>
+        }
+    </nav>
+    <div class="journey-heading"><p class="eyebrow">Adım @wizardStep / 4</p><h2 @ref="wizardHeading" tabindex="-1">@WizardStepTitle</h2></div>
+}
+@if (message is not null) { <div class="studio-message" data-success="@succeeded.ToString().ToLowerInvariant()" role="status">@FriendlyMessage(message)</div> }
+@if (!guidedMode || wizardStep == 1)
+{
+<section class="guided-start" aria-labelledby="guided-start-title">
+    <div class="guided-start__head">
+        <div><p id="guided-start-title" class="page-intro">Bir başlangıç seç. Sonraki adımlarda coinleri ve risk sınırlarını birlikte gözden geçireceğiz.</p></div>
+
+    </div>
+    <div class="goal-picker" role="group" aria-label="Strateji hedefi">
+        @foreach (var goal in Enum.GetValues<StrategyGoal>())
+        {
+            <button type="button" data-active="@((selectedGoal == goal).ToString().ToLowerInvariant())" aria-pressed="@((selectedGoal == goal).ToString().ToLowerInvariant())" @onclick="() => SelectGoal(goal)">
+                <span class="goal-picker__icon" aria-hidden="true">@GoalIcon(goal)</span>
+                <span><strong>@GoalLabel(goal)</strong><small>@GoalDescription(goal)</small></span>
+            </button>
+        }
+    </div>
+    @if (selectedGoal is not null)
+    {
+        <div class="template-picker" aria-live="polite">
+            @foreach (var template in SelectedGoalTemplates)
+            {
+                <article data-selected="@((appliedTemplateCode == template.Code).ToString().ToLowerInvariant())">
+                    <div class="template-picker__copy"><span>@(template.MarketType == MarketType.Spot ? "Normal alım–satım" : "Vadeli işlemler")</span><h3>@template.Name</h3><p>@TemplateExplanation(template)</p><small><strong>Uygun:</strong> @template.SuitableFor</small></div>
+                    <dl><div><dt>İşlem başına risk</dt><dd>%@template.RiskPercent.ToString("0.##", TrCulture)</dd></div><div><dt>Aynı anda en fazla işlem</dt><dd>@template.MaxPositions</dd></div><div><dt>Bu kadar kayıpta durur</dt><dd>%@template.MaxDrawdownPercent.ToString("0.##", TrCulture)</dd></div></dl>
+                    @if (!guidedMode)
+                    {
+                    <details class="template-settings">
+                        <summary>Bu yaklaşımın ayrıntıları</summary>
+                        <dl>
+                            <div><dt>Piyasa</dt><dd>@template.MarketType</dd></div>
+                            <div><dt>Yön</dt><dd>@(template.AllowShort ? "Long + Short" : "Yalnız Long")</dd></div>
+                            <div><dt>Sinyal / rejim</dt><dd>@template.SignalTimeframe / @template.RegimeTimeframe</dd></div>
+                            <div><dt>Hedef tahsis</dt><dd>%@template.TargetAllocationPercent.ToString("0.##", TrCulture)</dd></div>
+                            <div><dt>Günlük kayıp durdurma</dt><dd>%@template.DailyLossPercent.ToString("0.##", TrCulture)</dd></div>
+                            <div><dt>Ardışık kayıp</dt><dd>@template.MaxConsecutiveLosses</dd></div>
+                            <div><dt>Azami tutma</dt><dd>@template.MaxHoldHours saat</dd></div>
+                            <div><dt>Stop</dt><dd>@template.StopAtr.ToString("0.##", TrCulture) ATR</dd></div>
+                            <div><dt>Kâr hedefi</dt><dd>@template.TakeProfitR.ToString("0.##", TrCulture) R</dd></div>
+                            <div><dt>İlk hedefte kapanış</dt><dd>%@template.TakeProfitFractionPercent.ToString("0.##", TrCulture)</dd></div>
+                            <div><dt>Trailing</dt><dd>@template.TrailingAtr.ToString("0.##", TrCulture) ATR</dd></div>
+                            <div><dt>Coin evreni</dt><dd>@(template.DynamicUniverse ? "Seçimden dinamik" : "Yalnız seçilenler")</dd></div>
+                        </dl>
+                        <p>Coin ve kotasyon varlığı bu şablona sabitlenmez; güncel katalogdan siz seçersiniz ve USDT zorunlu değildir.</p>
+                    </details>
+                    }
+                    <button class="button" type="button" @onclick="() => ChooseTemplate(template.Code)">Bu yaklaşımla devam et</button>
+                </article>
+            }
+        </div>
+    }
+</section>
+@if (!guidedMode)
+{
+<details class="progressive-panel natural-language-option"><summary>Kurallarımı kendim yazarak oluşturmak istiyorum</summary><section class="natural-draft" aria-labelledby="natural-draft-title">
+    <div class="natural-draft__head">
+        <div><p class="eyebrow">Yazarak taslak oluştur</p><h2 id="natural-draft-title">Kendi kurallarınla başla.</h2><p>Alpheon yalnız açıkça tanıdığı güvenli ayarları çıkarır. Sonucu önce siz inceler, sonra forma uygularsınız; otomatik kayıt, backtest veya işlem yapılmaz.</p></div>
+        <span>İsteğe bağlı</span>
+    </div>
+    <label class="field natural-draft__input"><span>Strateji açıklaması</span><textarea @bind="naturalLanguageInput" maxlength="@NaturalLanguageStrategyDraftParser.MaximumInputLength" rows="4" placeholder="Örn. Spot ve sadece long. BTC/TRY ile ETH/TRY, sinyal 1 saat, rejim 4 saat, işlem başına risk %0,8, en fazla 3 pozisyon, drawdown %7,5."></textarea><small>Coinleri BTC/TRY biçiminde yazın. USDT zorunlu değildir; aynı stratejide çiftlerin kotasyon/settlement varlığı aynı olmalıdır.</small></label>
+    <div class="natural-draft__actions">
+        <button class="button button--ghost" type="button" @onclick="InterpretNaturalLanguageDraft" disabled="@naturalLanguageApplying">Taslağı yorumla</button>
+        <small>Desteklenenler: spot/perpetual, long/short, zaman dilimleri, risk, pozisyon sınırı, drawdown, günlük kayıp, tutma süresi, ATR stop, R hedefi ve coin çiftleri.</small>
+    </div>
+    @if (naturalLanguageDraft is not null)
+    {
+        <div class="natural-draft__review" aria-live="polite">
+            <div>
+                <strong>@(naturalLanguageDraft.HasChanges ? "Anlaşılan ayarlar" : "Uygulanabilir ayar bulunamadı")</strong>
+                @if (naturalLanguageDraft.AppliedFacts.Count > 0)
+                {
+                    <ul>@foreach (var fact in naturalLanguageDraft.AppliedFacts) { <li>@fact</li> }</ul>
+                }
+            </div>
+            @if (naturalLanguageDraft.Warnings.Count > 0)
+            {
+                <div class="natural-draft__warnings"><strong>İncelenecek noktalar</strong><ul>@foreach (var warning in naturalLanguageDraft.Warnings) { <li>@warning</li> }</ul></div>
+            }
+            @if (!string.IsNullOrWhiteSpace(naturalLanguageApplyMessage))
+            {
+                <p class="natural-draft__result" data-success="@naturalLanguageApplySucceeded.ToString().ToLowerInvariant()">@naturalLanguageApplyMessage</p>
+            }
+            @if (naturalLanguageDraft.HasChanges)
+            {
+                <button class="button" type="button" @onclick="ApplyNaturalLanguageDraftAsync" disabled="@(naturalLanguageApplying || !CanWrite)">@(naturalLanguageApplying ? "Coinler doğrulanıyor…" : !CanWrite ? "Salt okunur" : "İnceledim, forma uygula")</button>
+            }
+        </div>
+    }
+</section>
+
+</details>
+}
+}
+@if (!guidedMode)
+{
+<div class="mode-switch" role="group" aria-label="Strateji düzenleme modu">
+    <button type="button" data-active="@((editorMode == StrategyEditorMode.Simple).ToString().ToLowerInvariant())" @onclick="() => editorMode = StrategyEditorMode.Simple"><strong>Basit mod</strong><span>Temel kararlar ve güvenli varsayılanlar</span></button>
+    <button type="button" data-active="@((editorMode == StrategyEditorMode.Expert).ToString().ToLowerInvariant())" @onclick="() => editorMode = StrategyEditorMode.Expert" disabled="@(!canUseExpert)"><strong>Uzman modu</strong><span>@(canUseExpert ? "İndikatör, likidite ve maliyet ayrıntıları" : "Analiz planıyla açılır")</span></button>
+</div>
+
+}
+@if (!guidedMode || wizardStep is 2 or 3)
+{
+<article class="surface builder-card" id="strategy-form">
+@if (!guidedMode || wizardStep == 2)
+{
+        <div class="surface-head"><div><h2>Hangi coinleri deneyeceksin?</h2><p>Coini ve işlem yapacağın para birimini seç, ardından arama sonucundan ekle.</p></div><span class="coin-quota" data-full="@((selectedPairs.Count >= maxUniverseSize).ToString().ToLowerInvariant())">@selectedPairs.Count / @maxUniverseSize · @currentPlanName</span></div>
+        <div class="pair-composer">
+            <label class="field"><span>Coin</span><input @bind="baseAsset" maxlength="15" placeholder="BTC" /></label>
+            <label class="field"><span>İşlem para birimi</span><input @bind="quoteAsset" maxlength="15" list="quote-assets" placeholder="TRY" /><datalist id="quote-assets"><option value="TRY"></option><option value="USDC"></option><option value="FDUSD"></option><option value="BTC"></option><option value="ETH"></option><option value="USDT"></option></datalist></label>
+            <button class="button button--ghost pair-add" type="button" @onclick="SearchCatalogAsync" disabled="@catalogLoading">@(catalogLoading ? "Aranıyor…" : "Coin ara")</button>
+        </div>
+        <div class="pair-examples">Hızlı ara: <button type="button" @onclick='() => SearchExampleAsync("BTC", "TRY")'>BTC/TRY</button><button type="button" @onclick='() => SearchExampleAsync("ETH", "USDC")'>ETH/USDC</button><button type="button" @onclick='() => SearchExampleAsync("SOL", "FDUSD")'>SOL/FDUSD</button></div>
+        @if (catalogResults.Count > 0)
+        {
+            <div class="catalog-results" aria-label="Borsa kataloğu arama sonuçları">
+                @foreach (var instrument in catalogResults)
+                {
+                    <button type="button" @onclick="() => SelectCatalogInstrument(instrument)" disabled="@(!InstrumentCatalogVisibilityPolicy.CanSelect(instrument.Status) || IsCoinLimitBlocking(instrument))"><span><strong>@instrument.BaseAsset/@instrument.QuoteAsset</strong><small>@instrument.MarketType · hesap para birimi @instrument.SettlementAsset</small></span><span><small>@InstrumentChoiceLabel(instrument)</small><b>@(InstrumentCatalogVisibilityPolicy.CanSelect(instrument.Status) ? $"{instrument.MinimumNotional} {instrument.QuoteAsset}" : "Seçilemez")</b></span></button>
+                }
+            </div>
+        }
+        @if (catalogGuidance is not null)
+        {
+            <section class="catalog-guidance" role="status" aria-live="polite">
+                <div>
+                    <strong>@catalogGuidance.Title</strong>
+                    <p>@catalogGuidance.Description</p>
+                </div>
+                @if (catalogGuidance.Alternatives.Count > 0)
+                {
+                    <div class="catalog-alternatives" aria-label="Önerilen alternatif işlem çiftleri">
+                        @foreach (var suggestion in catalogGuidance.Alternatives)
+                        {
+                            var instrument = suggestion.Instrument;
+                            var blockedByQuota = IsCoinLimitBlocking(instrument);
+                            <button type="button" @onclick="() => SelectCatalogInstrument(instrument)" disabled="@(!suggestion.CanUseInCurrentStrategy || blockedByQuota)">
+                                <span><strong>@instrument.BaseAsset/@instrument.QuoteAsset</strong><small>@instrument.MarketType · hesap para birimi @instrument.SettlementAsset</small></span>
+                                <span><small>@(blockedByQuota ? "Plan kotası dolu" : suggestion.ActionLabel)</small><b>En az @instrument.MinimumNotional @instrument.QuoteAsset</b></span>
+                            </button>
+                        }
+                    </div>
+                }
+            </section>
+        }
+        <div class="selected-pairs" aria-label="Seçili işlem çiftleri">
+            @foreach (var pair in selectedPairs) { <span>@pair <button type="button" aria-label="@pair çiftini kaldır" @onclick="() => RemovePair(pair)">×</button></span> }
+            @if (selectedPairs.Count == 0) { <p>Henüz işlem çifti seçilmedi. En az bir çift ekleyin.</p> }
+        </div>
+        <details class="progressive-panel"><summary>Coin filtrelerini ve hacim eşiğini değiştir</summary><div class="progressive-panel__body">
+        <label class="field denylist-field"><span>İşlem dışı bırakılacak coinler (opsiyonel)</span><input @bind="denylistText" maxlength="300" placeholder="Örn. DOGE, XRP veya DOGE/TRY" /><small>Virgülle ayırın. Buraya yazılan coinlerde işlem açılmaz.</small></label>
+        <label class="toggle-row"><input type="checkbox" checked="@dynamicUniverse" @onchange="ToggleDynamicUniverse" /><span><strong>Seçtiğim coinlerden hacmi yeterli olanları kullan</strong><small>Seçili çiftler içinden hacim ve veri yeterliliği kontrollerini geçenleri kullanır.</small></span></label>
+        @if (dynamicUniverse)
+        {
+            <label class="field"><span>Günlük kullanılacak en fazla coin</span><input type="number" min="1" max="@Math.Max(1, selectedPairs.Count)" step="1" @bind="universeSize" disabled="@(selectedPairs.Count == 0)" /><small>Seçtiğiniz @selectedPairs.Count parite arasından hacim sıralamasında ilk @EffectiveUniverseSize kullanılır.</small></label>
+        }
+        <label class="field"><span>En düşük ortalama işlem hacmi (@quoteAsset)</span><input type="number" min="0.00000001" max="1000000000" step="any" @bind="minimumQuoteVolume" /><small>Son 20 @signalTimeframe mumunun ortalama kotasyon hacmi. Para birimini değiştirince bu eşiği ve paper bakiyesini yeniden belirleyin; otomatik kur dönüşümü yapılmaz. Çok yüksek eşik tüm sinyalleri eleyebilir.</small></label>
+        </div></details>
+        <label class="field beginner-capital"><span>Sanal deneme bakiyesi</span><div class="input-suffix"><input type="number" min="0.00000001" max="100000000" step="any" @bind="initialCapital" /><span>@quoteAsset</span></div><small>Deneme hesabında kullanılacak tutar. Gerçek para yatırılmaz.</small></label>
+        <label class="toggle-row"><input type="checkbox" @bind="AmountsReviewed" /><span><strong>Sanal bakiyeyi ve hacim filtresini kontrol ettim</strong><small>Bakiye: @initialCapital.ToString("0.########", TrCulture) @quoteAsset · hacim filtresi: @minimumQuoteVolume.ToString("0.########", TrCulture) @quoteAsset · fiyat kontrol sıklığı: @TimeframeCoverageGuidancePolicy.Label(signalTimeframe). Bu değerlerden biri değişirse yeniden onay gerekir.</small></span></label>
+
+}
+@if (!guidedMode || wizardStep == 3)
+{
+
+        <label class="field"><span>Strateji adı</span><input maxlength="160" @bind="strategyName" placeholder="Örn. İlk deneme stratejim" /></label>
+        <div class="strategy-review" aria-label="Stratejinin yapacakları">
+            <h2>Stratejin nasıl çalışacak?</h2>
+            <p>@StrategyBehaviorSummary</p>
+            <dl class="review-facts">
+                <div><dt>Sanal bakiye</dt><dd>@initialCapital.ToString("N2", TrCulture) @quoteAsset</dd></div>
+                <div><dt>İşlem başına hedef risk</dt><dd>@((initialCapital * riskPercent / 100m).ToString("N2", TrCulture)) @quoteAsset · %@riskPercent.ToString("0.##", TrCulture)</dd></div>
+                <div><dt>Toplam açık risk hedefi</dt><dd>@WorstCaseRiskAmount.ToString("N2", TrCulture) @quoteAsset · %@MaxOpenRiskPercent.ToString("0.##", TrCulture)</dd></div>
+                <div><dt>Günlük durdurma eşiği</dt><dd>%@dailyLossPercent.ToString("0.##", TrCulture) günlük kayıpta duraklar</dd></div>
+            </dl>
+            <p class="journey-note">Bunlar hedef risk sınırlarıdır. Fiyat sıçramaları ve işlem maliyetleri kaybı artırabilir. Geçmiş test sonucu gelecekteki kazancı garanti etmez.</p>
+        </div>
+        <div class="form-grid">
+            <label class="field"><span>İşlem başına risk (%)</span><input type="number" min="0.5" max="2" step="0.1" @bind="riskPercent" /><small>Bir işlem için ayrılan risk bütçesi. İzin verilen aralık %0,5–%2.</small></label>
+            <label class="field"><span>Aynı anda en fazla açık işlem</span><input type="number" min="1" max="@(editorMode == StrategyEditorMode.Simple ? 4 : 20)" step="1" @bind="maxPositions" /></label>
+            <label class="field"><span>Toplam kayıpta durdur (%)</span><select @bind="maxDrawdownPercent" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="5">%5</option><option value="7.5">%7,5</option><option value="10">%10</option></select><small>Bakiye, gördüğü en yüksek değerden bu oranda gerileyince duraklar.</small></label>
+            <label class="field"><span>Günlük kayıpta durdur (%)</span><select @bind="dailyLossPercent" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="1">%1</option><option value="1.5">%1,5</option><option value="2.5">%2,5</option></select></label>
+        </div>
+        <details class="progressive-panel"><summary>Zaman aralığı, piyasa ve işlem yönü</summary><div class="progressive-panel__body form-grid">
+            <label class="field"><span>Fiyat kontrol sıklığı</span><select @bind="signalTimeframe"><option value="15m">15 dakika</option><option value="1h">1 saat</option><option value="4h">4 saat</option><option value="1d">1 gün</option></select></label>
+            <label class="field"><span>Genel eğilimi değerlendirme aralığı</span><select @bind="regimeTimeframe"><option value="1h">1 saat</option><option value="4h">4 saat</option><option value="1d">1 gün</option></select></label>
+            <label class="field"><span>Piyasa türü</span><select @bind="marketType"><option value="Spot">Normal alım–satım (Spot)</option><option value="Perpetual">Vadeli işlemler (Perpetual)</option></select><small>Piyasayı değiştirirsen coinleri yeni piyasa için tekrar seçmelisin.</small></label>
+            <fieldset class="direction-field"><legend>İşlem yönü</legend><label><input type="checkbox" @bind="allowLong" /> Yükselişte kazanç hedefle (Long)</label><label><input type="checkbox" @bind="allowShort" /> Düşüşte kazanç hedefle (Short)</label><small>Normal alım–satımda yalnız Long kullanılabilir.</small></fieldset>
+        </div></details>
+        <details class="progressive-panel"><summary>Kâr alma ve işlem kapatma ayrıntıları</summary><div class="progressive-panel__body form-grid">
+            <label class="field"><span>Coin başına bakiye payı</span><select @bind="targetAllocationPercent" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="15">%15</option><option value="30">%30</option><option value="45">%45</option></select></label>
+            <label class="field"><span>Art arda kaç kayıpta duraklasın?</span><select @bind="maxConsecutiveLosses"><option value="3">3 işlem</option><option value="4">4 işlem</option><option value="5">5 işlem</option></select></label>
+            <label class="field"><span>Bir işlem en fazla ne kadar açık kalsın?</span><select @bind="maxHoldHours"><option value="24">24 saat</option><option value="48">48 saat</option><option value="72">72 saat</option><option value="120">120 saat</option></select></label>
+            @if (editorMode == StrategyEditorMode.Simple)
+            {
+                <label class="field"><span>Zararı durdurma mesafesi</span><select @bind="stopAtr" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="1.2">1,2 ATR</option><option value="1.5">1,5 ATR</option><option value="2">2 ATR</option></select><small>ATR, fiyatın olağan hareket büyüklüğüdür.</small></label>
+                <label class="field"><span>İlk kâr hedefi</span><select @bind="takeProfitR" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="1">1R</option><option value="1.5">1,5R</option><option value="2">2R</option><option value="3">3R</option></select><small>1R, işlemde hedeflenen risk bütçesi kadardır.</small></label>
+                <label class="field"><span>İlk hedefte kapatılacak pay</span><select @bind="takeProfitFractionPercent" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="25">%25</option><option value="40">%40</option><option value="50">%50</option><option value="75">%75</option></select></label>
+                <label class="field"><span>Kârı takip eden durdurma mesafesi</span><select @bind="trailingAtr" @bind:culture="System.Globalization.CultureInfo.InvariantCulture"><option value="1.5">1,5 ATR</option><option value="2">2 ATR</option><option value="2.4">2,4 ATR</option><option value="3">3 ATR</option></select></label>
+            }
+        </div></details>
+        @if (editorMode == StrategyEditorMode.Expert)
+        {
+            <div class="expert-panel">
+                <div class="surface-head"><div><h2>Uzman parametreleri</h2><p>Bu değişikliklerin ardından yeniden backtest gerekir.</p></div><span class="step-pill">3 / 3</span></div>
+                <div class="form-grid">
+                    <label class="field"><span>Stop ATR çarpanı</span><input type="number" min="1" max="3" step="0.1" @bind="stopAtr" /></label>
+                    <label class="field"><span>Trailing ATR çarpanı</span><input type="number" min="1" max="4" step="0.1" @bind="trailingAtr" /></label>
+                    <label class="field"><span>TP1 R katsayısı</span><input type="number" min="1" max="3" step="0.1" @bind="takeProfitR" /></label>
+                    <label class="field"><span>ADX eşiği</span><input type="number" min="12" max="35" step="1" @bind="adxThreshold" /></label>
+                    <label class="field"><span>Beklenen slippage</span><div class="input-suffix"><input type="number" min="0" max="100" step="0.5" @bind="slippageBps" /><span>bps</span></div></label>
+                    <label class="field"><span>İlk hedefte kapanacak oran</span><div class="input-suffix"><input type="number" min="25" max="75" step="5" @bind="takeProfitFractionPercent" /><span>%</span></div></label>
+                    <label class="field"><span>Toplam açık risk tavanı</span><div class="input-suffix"><input type="number" min="0.5" max="10" step="0.5" @bind="maxTotalRiskPercent" /><span>%</span></div><small>İşlem başına riskten düşük olamaz.</small></label>
+                    <label class="field"><span>Toplam brüt pozisyon tavanı</span><div class="input-suffix"><input type="number" min="25" max="100" step="5" @bind="maxGrossPercent" /><span>%</span></div></label>
+                    <label class="field"><span>Sembol pozisyon tavanı</span><div class="input-suffix"><input type="number" min="20" max="100" step="5" @bind="maxSymbolPercent" /><span>%</span></div></label>
+                    <label class="field"><span>Cluster riski</span><div class="input-suffix"><input type="number" min="0.5" max="2" step="0.1" @bind="maxClusterRiskPercent" /><span>%</span></div></label>
+                    <label class="field"><span>Cluster pozisyonu</span><input type="number" min="1" max="2" @bind="maxClusterPositions" /></label>
+                    <label class="field"><span>ATR periyodu</span><input type="number" min="10" max="50" @bind="atrPeriod" /></label>
+                    <label class="field"><span>ADX periyodu</span><input type="number" min="7" max="30" @bind="adxPeriod" /></label>
+                    <label class="field"><span>Evren hacim penceresi</span><div class="input-suffix"><input type="number" min="14" max="90" step="1" @bind="universeLookbackDays" /><span>gün</span></div></label>
+                    <label class="field"><span>Efficiency eşiği</span><input type="number" min="0.1" max="0.6" step="0.01" @bind="efficiencyThreshold" /></label>
+                    <label class="field"><span>Continuation ADX</span><input type="number" min="12" max="45" step="1" @bind="continuationAdxThreshold" /></label>
+                    <label class="field"><span>Continuation efficiency</span><input type="number" min="0.1" max="0.8" step="0.01" @bind="continuationEfficiencyThreshold" /></label>
+                    <label class="field"><span>Continuation momentum</span><input type="number" min="0.1" max="1" step="0.05" @bind="continuationMomentumAtr" /></label>
+                    <label class="field"><span>Breakout lookback</span><input type="number" min="5" max="100" @bind="breakoutLookback" /></label>
+                    <label class="field"><span>Hacim tetik oranı</span><input type="number" min="0.8" max="3" step="0.05" @bind="triggerVolumeRatio" /></label>
+                    <label class="field"><span>Maksimum uzama</span><input type="number" min="1" max="5" step="0.1" @bind="maxExtensionAtr" /></label>
+                    <label class="field"><span>Rejim ATR tabanı</span><input type="number" min="0.25" max="1.5" step="0.05" @bind="regimeAtrFloorRatio" /></label>
+                    <label class="field"><span>Minimum beta</span><input type="number" min="0" max="1.5" step="0.05" @bind="betaMin" /></label>
+                    <label class="field"><span>Maksimum beta</span><input type="number" min="1" max="3" step="0.05" @bind="betaMax" /></label>
+                    <label class="field"><span>Maksimum ATR</span><div class="input-suffix"><input type="number" min="2" max="8" step="0.1" @bind="maxAtrPercent" /><span>%</span></div></label>
+                    <label class="field"><span>Minimum net R</span><input type="number" min="0.75" max="2" step="0.05" @bind="minimumNetR" /></label>
+                    <label class="field"><span>İşlem sonrası bekleme</span><input type="number" min="0" max="8" @bind="cooldownBars" /></label>
+                    <label class="field"><span>Günlük durdurma süresi</span><div class="input-suffix"><input type="number" min="12" max="48" @bind="dailyLossHaltHours" /><span>saat</span></div></label>
+                </div>
+            </div>
+        }
+
+@if (!guidedMode)
+{
+<details class="progressive-panel"><summary>Örnek işlemde fiyat ve risk hesabını gör</summary>        <section class="scenario-preview" aria-labelledby="scenario-preview-title">
+            <div class="surface-head">
+                <div><p class="eyebrow">Parametre etkisi</p><h2 id="scenario-preview-title">Seçili coinde fiyat seviyelerini gör.</h2><p>Son kapanmış Binance mumlarıyla ATR, tahmini miktar, stop ve ilk hedef seviyeleri hesaplanır.</p></div>
+                <span class="badge">Gösterge amaçlı</span>
+            </div>
+            <div class="scenario-preview__controls">
+                <label class="field"><span>Önizlenecek işlem çifti</span><select @bind="previewSymbol" @bind:after="OnPreviewSymbolChanged" disabled="@(selectedPairs.Count == 0 || scenarioLoading)">@foreach (var pair in selectedPairs) { <option value="@pair">@pair</option> }</select></label>
+                <button class="button button--ghost" type="button" @onclick="LoadScenarioAsync" disabled="@(selectedPairs.Count == 0 || scenarioLoading)">@(scenarioLoading ? "Piyasa verisi alınıyor…" : "Senaryoyu hesapla")</button>
+            </div>
+            @if (selectedPairs.Count == 0)
+            {
+                <div class="scenario-preview__empty">Önce güncel borsa kataloğundan en az bir coin çifti seçin.</div>
+            }
+            else if (previewError is not null)
+            {
+                <div class="scenario-preview__error" role="status">
+                    <span>@previewError</span>
+                    @if (alternativeTimeframes.Count > 0)
+                    {
+                        <div class="workspace-actions" aria-label="Yeterli verisi olan alternatif zaman dilimleri">
+                            @foreach (var alternative in alternativeTimeframes)
+                            {
+                                <button class="mini-action" type="button" @onclick="() => UseAlternativeTimeframeAsync(alternative)" disabled="@scenarioLoading">
+                                    @TimeframeCoverageGuidancePolicy.Label(alternative) kullan
+                                </button>
+                            }
+                        </div>
+                        <small>Zaman dilimi değişince hacim eşiğini ve paper bakiyesini yeniden onaylamanız, kayıttan sonra da yeni backtest çalıştırmanız gerekir.</small>
+                    }
+                </div>
+            }
+            else if (priceScenario is not null && previewInstrument is not null)
+            {
+                <div class="scenario-preview__notice" data-stale="@ScenarioIsStale.ToString().ToLowerInvariant()">
+                    <strong>@(ScenarioIsStale ? "Parametreler değişti; hesaplamayı yenileyin." : $"{previewSymbol} · {signalTimeframe} · son kapanmış mum")</strong>
+                    <span>Mum başlangıcı @previewCandleAt?.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm") · Bu bir emir önerisi veya gerçekleşme garantisi değildir.</span>
+                </div>
+                <dl class="scenario-preview__metrics">
+                    <div><dt>Referans fiyat</dt><dd>@Number(priceScenario.ReferencePrice) @previewInstrument.QuoteAsset</dd></div>
+                    <div><dt>@atrPeriod dönem ATR</dt><dd>@Number(priceScenario.Atr) @previewInstrument.QuoteAsset</dd></div>
+                    <div><dt>Tahmini miktar</dt><dd>@Number(priceScenario.Quantity) @previewInstrument.BaseAsset</dd></div>
+                    <div><dt>Tahmini nominal</dt><dd>@Number(priceScenario.Notional) @previewInstrument.QuoteAsset</dd></div>
+                    <div><dt>Hedeflenen risk bütçesi</dt><dd>@Number(priceScenario.RiskBudget) @previewInstrument.SettlementAsset</dd></div>
+                    <div><dt>Miktarı sınırlayan</dt><dd>@priceScenario.LimitingFactor</dd></div>
+                </dl>
+                <div class="scenario-preview__directions">
+                    @if (allowLong)
+                    {
+                        <article><span>LONG senaryosu</span><strong>Stop @Number(priceScenario.LongStop)</strong><small>İlk hedef @Number(priceScenario.LongTakeProfit) · trailing mesafesi @Number(priceScenario.TrailingDistance) @previewInstrument.QuoteAsset</small></article>
+                    }
+                    @if (allowShort)
+                    {
+                        <article><span>SHORT senaryosu</span><strong>Stop @Number(priceScenario.ShortStop)</strong><small>İlk hedef @Number(priceScenario.ShortTakeProfit) · trailing mesafesi @Number(priceScenario.TrailingDistance) @previewInstrument.QuoteAsset</small></article>
+                    }
+                </div>
+                @if (!priceScenario.MeetsMinimumOrder)
+                {
+                    <div class="scenario-preview__warning"><strong>Minimum emir sınırı karşılanmıyor.</strong><span>@priceScenario.MinimumOrderReason Minimum nominal: @Number(previewInstrument.MinimumNotional) @previewInstrument.QuoteAsset.</span></div>
+                }
+            }
+        </section>
+
+</details>
+}
+        <div class="save-bar"><div><strong>@(editingDefinitionId is null ? "Deneme stratejin hazır" : "Değişiklikleri yeni sürüm olarak kaydet")</strong><span>Kaydetmek işlem başlatmaz. Sonraki adım geçmiş verilerle testtir.</span></div><div class="workspace-actions">@if (editingDefinitionId is not null) { <button class="button button--ghost" type="button" @onclick="CancelEdit" disabled="@saving">Düzenlemeden çık</button> }<button class="button" type="button" @onclick="SaveAsync" disabled="@(saving || !CanWrite)">@(saving ? "Kaydediliyor…" : !CanWrite ? "Görüntüleme erişimi" : "Kaydet ve teste geç")</button></div></div>
+}
+</article>
+}
+@if (guidedMode && wizardStep is 2 or 3)
+{
+    <div class="journey-actions"><button class="button button--ghost" type="button" @onclick="() => NavigateWizard(wizardStep - 1)" disabled="@saving">Önceki adım</button>
+    @if (wizardStep == 2) { <button class="button" type="button" @onclick="ReviewWizard" disabled="@(!CanWrite || catalogLoading)">Riskleri ve özeti incele</button> }
+    </div>
+}
+@if (!guidedMode || wizardStep == 4)
+{
+var nextAction = NextAction;
+<section class="next-action-card" data-kind="@nextAction.Kind" aria-labelledby="next-action-title">
+    <div><p class="eyebrow">Sıradaki güvenli adım</p><h2 id="next-action-title">@BeginnerActionTitle(nextAction)</h2><p>@BeginnerActionDescription(nextAction)</p></div>
+    @if (nextAction.Href is not null)
+    {
+        <a class="button" href="@nextAction.Href">@BeginnerActionLabel(nextAction)</a>
+    }
+    else
+    {
+        <button class="button" type="button" @onclick="ExecuteNextActionAsync" disabled="@(saving || !CanWrite)">@(saving ? "İşleniyor…" : !CanWrite ? "Salt okunur" : BeginnerActionLabel(nextAction))</button>
+    }
+</section>
+
+    <div class="studio-sidebar">
+        <article class="surface"><div class="surface-head"><div><h2>Stratejilerim</h2><p>Kaydettiğin stratejiler ve önceki ayar sürümleri</p></div><span class="badge">@savedStrategies.Count</span></div>
+            <div class="saved-list">
+                @foreach (var strategy in savedStrategies) { <div><strong>@strategy.Name</strong><span>Sürüm @(strategy.LatestVersion?.VersionNumber ?? 0)@(guidedMode ? "" : $" · {ShortHash(strategy.LatestVersion?.ConfigHash)}")</span><small>@strategy.LatestVersion?.ChangeNote</small>@if (strategy.LatestVersion is not null) { <div class="saved-actions"><button class="mini-action" type="button" @onclick="() => EditStrategy(strategy)" disabled="@saving">@(!CanWrite ? "Ayarları görüntüle" : "Ayarları düzenle")</button><button class="mini-action" type="button" @onclick="() => QueueBacktestAsync(strategy.LatestVersion.Id)" disabled="@(saving || !CanWrite)">@(canUseExpert ? "180" : "30") günlük test başlat</button></div> }</div> }
+                @if (savedStrategies.Count == 0) { <p>İlk stratejinizi oluşturduğunuzda burada sürüm ve ayar özeti görünecek.</p> }
+            </div>
+        </article>
+        <article class="surface"><div class="surface-head"><div><h2>Geçmiş veri testleri</h2><p>Sonuç hazır olduğunda burada görünür.</p></div><button class="button button--ghost" type="button" @onclick="RefreshOperationalStateAsync" disabled="@saving">Durumu yenile</button></div>
+            <div class="job-list">
+                @foreach (var run in backtests.Take(6))
+                {
+                    <div>
+                        <strong>@BacktestStateLabel(run.State)</strong>
+                        <span>@run.StartAt.ToLocalTime().ToString("dd'/'MM'/'yyyy") – @run.EndAt.ToLocalTime().ToString("dd'/'MM'/'yyyy") · @run.SettlementAsset</span>
+                        @if (run.State == BacktestState.Succeeded && BacktestGatePolicy.AllPassed(run.GateResultsJson))
+                        {
+                            <button class="mini-action" type="button" @onclick="() => CreatePaperAsync(run)" disabled="@(saving || !CanWrite)">Sanal denemeyi hazırla</button>
+                        }
+                        else if (run.State == BacktestState.Succeeded)
+                        {
+                            <p class="journey-note">Test tamamlandı, ancak risk kontrollerinin tümü geçilmedi. Sonucu raporlardan incele.</p><a class="mini-action" href="/uygulama/raporlar">Sonucu incele</a>
+                        }
+                        else if (run.State == BacktestState.Failed)
+                        {
+                            var guidance = BacktestFailureGuidanceCatalog.Resolve(run.FailureCode);
+                            <section class="job-guidance" role="status">
+                                <strong>@guidance.Title</strong>
+                                <span>@guidance.Explanation</span>
+                                @if (guidance.Action == BacktestRecoveryAction.ReviewStrategy)
+                                {
+                                    <button class="mini-action" type="button" @onclick="() => ReviewFailedVersion(run.StrategyVersionId)" disabled="@(saving || !CanWrite)">@guidance.ActionLabel</button>
+                                }
+                                else if (guidance.Action == BacktestRecoveryAction.RetryBacktest)
+                                {
+                                    <button class="mini-action" type="button" @onclick="() => QueueBacktestAsync(run.StrategyVersionId)" disabled="@(saving || !CanWrite)">@guidance.ActionLabel</button>
+                                }
+                                else
+                                {
+                                    <a class="mini-action" href="/uygulama/sistem-sagligi">@guidance.ActionLabel</a>
+                                }
+                            </section>
+                        }
+                    </div>
+                }
+                @if (backtests.Count == 0) { <p>Önce bir strateji kaydet, ardından yanındaki test başlat düğmesini kullan.</p> }
+            </div>
+        </article>
+        @if (deployments.Count > 0) { <article class="surface"><div class="surface-head"><div><h2>Hazırlanan denemeler</h2><p>Sanal ve borsa test hesabı durumları</p></div></div><div class="job-list">@foreach (var deployment in deployments.Take(5)) { <div><strong>@deployment.Name</strong><span>@deployment.Mode · @deployment.State · @deployment.SettlementAsset</span></div> }</div>@if (!emergencyStopArmed) { <button @ref="emergencyArmButton" class="button button--danger emergency-button" type="button" @onclick="ArmEmergencyStop" disabled="@(saving || !CanWrite)">Acil durdurmayı hazırla</button> } else { <div class="emergency-confirm" role="alert"><strong>Çalışan tüm sanal denemeler durdurulacak.</strong><span>Açık sanal pozisyonlar için yeni karar üretilmez. Bu işlem faaliyet geçmişine kaydedilir.</span><div><button @ref="emergencyConfirmButton" class="button button--danger" type="button" @onclick="EmergencyStopAsync" disabled="@(saving || !CanWrite)">Evet, tümünü durdur</button><button class="button button--ghost" type="button" @onclick="DisarmEmergencyStop" disabled="@saving">Vazgeç</button></div></div> }</article> }
+    </div>
+@if (!guidedMode)
+{
+<details class="progressive-panel"><summary>Strateji sürümlerini karşılaştır ve teknik kanıtları incele</summary><div class="progressive-panel__body"><article class="surface user-comparison">
+    <div class="surface-head">
+        <div><p class="eyebrow">Karşılaştırmalı backtest</p><h2>Aynı tarih ve veri kesitinde 2–3 sürümü karşılaştır.</h2><p>Her aday aynı başlangıç/bitiş aralığıyla kuyruğa alınır; sonuçların veri hash’leri ayrıca doğrulanır.</p></div>
+        <span class="badge">@selectedComparisonVersions.Count / 3</span>
+    </div>
+    @if (!canUseExpert)
+    {
+        <div class="error-banner">Karşılaştırmalı backtest Analiz planıyla açılır.</div>
+    }
+    else
+    {
+        <div class="comparison-range">
+            <DateField Label="Başlangıç" @bind-Value="comparisonStart" ValidityChanged="value => comparisonStartValid = value" Disabled="@saving" />
+            <DateField Label="Bitiş" @bind-Value="comparisonEnd" ValidityChanged="value => comparisonEndValid = value" Disabled="@saving" />
+        </div>
+        <aside class="holdout-budget-note" aria-label="Holdout görüntüleme bütçesi">
+            <strong>Bu seçim @selectedComparisonVersions.Count görüntüleme hakkı kullanır.</strong>
+            <span>Aynı borsa, piyasa ve quote/settlement kapsamında hem coin kümeleri hem tarih pencereleri %80 veya daha fazla örtüşüyorsa; benchmark veya zaman dilimi değişse de ortak bütçe uygulanır. En fazla 3 kuyrukta, çalışan veya başarılı backtest olabilir. Başarısız ve iptal edilen işler hakkı tüketmez.</span>
+        </aside>
+        <div class="version-selector">
+            @foreach (var version in strategyVersions)
+            {
+                var selected = selectedComparisonVersions.Contains(version.VersionId);
+                <label data-selected="@selected.ToString().ToLowerInvariant()">
+                    <input type="checkbox" checked="@selected" disabled="@(!CanWrite)" @onchange="args => ToggleComparisonVersion(version.VersionId, args.Value as bool? == true)" />
+                    <span><strong>@version.StrategyName · v@(version.VersionNumber)</strong><small>@ShortHash(version.ConfigHash) · @version.CreatedAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm")</small></span>
+                </label>
+            }
+            @if (strategyVersions.Count < 2) { <p>Karşılaştırma için en az iki değişmez strateji sürümü oluşturun.</p> }
+        </div>
+        <button class="button" type="button" @onclick="QueueComparisonAsync" disabled="@(saving || !CanWrite || !comparisonStartValid || !comparisonEndValid || selectedComparisonVersions.Count is < 2 or > 3)">Seçili sürümleri karşılaştır</button>
+    }
+
+    @foreach (var group in CompletedComparisonGroups)
+    {
+        var sameData = group.Select(x => x.DataHash).Distinct(StringComparer.Ordinal).Count() == 1 && group.All(x => x.DataHash != "pending");
+        var parameterDifferences = ComparisonDifferences(group);
+        <section class="comparison-result">
+            <div class="surface-head"><div><h3>@group.First().StartAt.ToLocalTime().ToString("dd'/'MM'/'yyyy") – @group.First().EndAt.ToLocalTime().ToString("dd'/'MM'/'yyyy")</h3><p>@group.Count sürüm · grup @ShortHash(group.First().ComparisonGroupId?.ToString("N"))</p></div><span class="badge @(sameData ? "badge--good" : "badge--bad")">@(sameData ? "Aynı veri doğrulandı" : "Veri eşleşmiyor")</span></div>
+            @if (parameterDifferences.Count == 0)
+            {
+                <div class="comparison-diff-empty"><strong>Davranışsal parametre farkı bulunamadı.</strong><span>Sonuç farkı varsa motor/veri hashlerini ve maliyet kayıtlarını inceleyin.</span></div>
+            }
+            else
+            {
+                <details class="comparison-diffs" open>
+                    <summary><span><strong>Sonucu etkileyebilecek @parameterDifferences.Count parametre farkı</strong><small>Bu özet nedensellik kanıtı değildir; aynı veri kesitindeki değişiklikleri görünür kılar.</small></span><b>Farkları incele</b></summary>
+                    <div class="comparison-diff-list">
+                        @foreach (var difference in parameterDifferences)
+                        {
+                            <article>
+                                <div><span>@difference.Category</span><strong>@difference.Label</strong><small>@difference.EffectHint</small></div>
+                                <dl>
+                                    @foreach (var value in difference.Values)
+                                    {
+                                        <div><dt>@value.VersionLabel</dt><dd>@value.Value</dd></div>
+                                    }
+                                </dl>
+                            </article>
+                        }
+                    </div>
+                </details>
+            }
+            <div class="comparison-table" role="table" aria-label="Backtest karşılaştırma sonuçları">
+                @foreach (var run in group)
+                {
+                    <div role="row">
+                        <strong>@VersionLabel(run.StrategyVersionId)</strong>
+                        <span>Net PnL <b>@MetricText(run, "net_pnl") @run.SettlementAsset</b></span>
+                        <span>Maliyet <b>@MetricText(run, "fees") fee · @MetricText(run, "funding") funding · @MetricText(run, "execution_costs") spread/slippage</b></span>
+                        <span>Profit factor <b>@MetricText(run, "profit_factor")</b></span>
+                        <span>İşlem <b>@MetricText(run, "trades")</b></span>
+                        <span>Max DD <b>@MetricText(run, "max_drawdown")</b></span>
+                        <small>config @ShortHash(strategyVersions.FirstOrDefault(x => x.VersionId == run.StrategyVersionId)?.ConfigHash) · data @ShortHash(run.DataHash) · sinyal @ShortHash(run.SignalLedgerHash)</small>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+</article>
+
+@if (comparison is not null)
+{
+    <article class="surface comparison-card">
+        <div class="surface-head"><div><h2>Referans aynı-kesit karşılaştırması</h2><p>Mevcut motor adayının kontrol grubuna karşı kanıtı</p></div><span class="badge @(Accepted ? "badge--good" : "badge--bad")">@(Accepted ? "Kabul" : "Paper adayı değil")</span></div>
+        @if (!comparison.Available) { <div class="error-banner">@(comparison.Status ?? "Karşılaştırma raporu bulunamadı.")</div> }
+        else { <div class="strategy-compare"><StrategyProfileCard Name="1H + 4H aday V2" Kind="ADAY" Asset='@ProfileSettlement("candidate_v2_1h_4h")' Trades='@Metric("candidate_v2_1h_4h","trades")' NetPnl='@Metric("candidate_v2_1h_4h","net_pnl")' ProfitFactor='@Metric("candidate_v2_1h_4h","profit_factor")' Expectancy='@Metric("candidate_v2_1h_4h","expectancy")' WinRate='@Metric("candidate_v2_1h_4h","win_rate")' Drawdown='@Metric("candidate_v2_1h_4h","max_drawdown")' /><StrategyProfileCard Name="4H kontrol grubu" Kind="KONTROL" Asset='@ProfileSettlement("control_4h")' Trades='@Metric("control_4h","trades")' NetPnl='@Metric("control_4h","net_pnl")' ProfitFactor='@Metric("control_4h","profit_factor")' Expectancy='@Metric("control_4h","expectancy")' WinRate='@Metric("control_4h","win_rate")' Drawdown='@Metric("control_4h","max_drawdown")' /></div> }
+    </article>
+}
+
+        <article class="surface safety-summary"><p class="eyebrow">Otomatik koruma</p><h2>Kritik sınırlar sunucuda da uygulanır.</h2><ul><li>Planın coin evreni limiti</li><li>Risk ve pozisyon üst sınırları</li><li>Tekrarlanan/geçersiz işlem çifti kontrolü</li><li>Büyük ölçüde örtüşen coin ve tarih kapsamı için en fazla 3 görüntüleme</li><li>Workspace üyeliği ve rol doğrulaması</li></ul></article>
+</div></details>
+}
+}
+</div>
 
 @code {
+    private bool guidedMode = true;
+    private int wizardStep = 1, highestWizardStep = 1;
+    private ElementReference wizardHeading;
+    private bool wizardFocusPending;
+    private WorkspaceExecutionContext? execution;
+    private WorkspaceOperationalHealthSummary? operationalHealth;
     private StrategyComparisonDto? comparison;
-    protected override async Task OnInitializedAsync()=>comparison=await Engine.GetStrategyComparisonAsync();
-    private bool Accepted=>RootBool("accepted_for_robustness_suite");
-    private string Generated=>RootString("generated_at") is {Length:>0} raw&&DateTimeOffset.TryParse(raw,out var dt)?Formatters.DateTime(dt):"—";
-    private string DataRange=>$"{RootString("data_start").Split(' ')[0]} – {RootString("data_end").Split(' ')[0]}";
-    private Dictionary<string,bool> Checks { get { var result=new Dictionary<string,bool>();if(GetRoot("comparison_checks") is {ValueKind:System.Text.Json.JsonValueKind.Object} item)foreach(var p in item.EnumerateObject())result[p.Name]=p.Value.ValueKind==System.Text.Json.JsonValueKind.True;return result;} }
-    private System.Text.Json.JsonElement? GetRoot(string key)=>comparison?.Data?.TryGetValue(key,out var value)==true?value:null;
-    private string RootString(string key)=>GetRoot(key)?.GetString()??"";
-    private bool RootBool(string key)=>GetRoot(key)?.ValueKind==System.Text.Json.JsonValueKind.True;
-    private decimal Metric(string profile,string key){var profiles=GetRoot("profiles");if(profiles is null||!profiles.Value.TryGetProperty(profile,out var p)||!p.TryGetProperty(key,out var v))return 0;return v.TryGetDecimal(out var d)?d:(decimal)v.GetDouble();}
-    private string CheckLabel(string key)=>key switch{"minimum_150_trades"=>"En az 150 kapanmış işlem","positive_net_pnl"=>"Pozitif net PnL","positive_expectancy"=>"Pozitif beklenti","profit_factor_at_least_1_20"=>"Profit factor ≥ 1,20","max_drawdown_at_most_10_percent"=>"Maksimum drawdown ≤ %10","accounting_error_at_most_0_01"=>"Muhasebe farkı ≤ 0,01 USDT","zero_risk_violations"=>"Sıfır risk ihlali","symbol_contribution_at_most_50_percent"=>"Coin yoğunluğu ≤ %50","more_trades_than_4h_control"=>"Kontrolden fazla işlem","risk_adjusted_result_at_least_90_percent_of_control"=>"Kontrolün risk-düzeltilmiş sonucuna yakın",_=>key.Replace('_',' ')};
+    private IReadOnlyList<StrategySummary> savedStrategies = [];
+    private IReadOnlyList<BacktestSummary> backtests = [];
+    private IReadOnlyList<DeploymentSummary> deployments = [];
+    private IReadOnlyList<StrategyVersionOption> strategyVersions = [];
+    private StrategyEditorMode editorMode = StrategyEditorMode.Simple;
+    private string? reviewedAmountsHash;
+    private string CurrentAmountsHash => QuoteAmountReview.Calculate(quoteAsset, signalTimeframe, initialCapital, minimumQuoteVolume);
+    private bool AmountsReviewed
+    {
+        get => reviewedAmountsHash == CurrentAmountsHash;
+        set => reviewedAmountsHash = value ? CurrentAmountsHash : null;
+    }
+    private MarketType marketType = MarketType.Spot;
+    private string strategyName = "Çoklu coin stratejim", signalTimeframe = "1h", regimeTimeframe = "4h", baseAsset = "BTC", quoteAsset = "TRY", denylistText = string.Empty;
+    private decimal initialCapital = 1_000m, riskPercent = 1m, stopAtr = 1.5m, trailingAtr = 2.4m, takeProfitR = 1.5m, takeProfitFractionPercent = 40m;
+    private decimal targetAllocationPercent = 45m, maxDrawdownPercent = 10m, dailyLossPercent = 2.5m, adxThreshold = 22m, minimumQuoteVolume = 5_000_000m, slippageBps = 5m;
+    private decimal maxTotalRiskPercent = 2m, maxGrossPercent = 90m, maxSymbolPercent = 50m, maxClusterRiskPercent = 1m, efficiencyThreshold = 0.18m, continuationAdxThreshold = 22m, continuationEfficiencyThreshold = 0.40m, continuationMomentumAtr = 0.25m;
+    private decimal triggerVolumeRatio = 1.05m, maxExtensionAtr = 2.75m, regimeAtrFloorRatio = 0.50m, betaMin = 0.60m, betaMax = 2.20m, maxAtrPercent = 4.8m, minimumNetR = 1m;
+    private int maxPositions = 2, maxConsecutiveLosses = 4, maxHoldHours = 72, maxClusterPositions = 1, atrPeriod = 20, adxPeriod = 14, universeSize = 20, universeLookbackDays = 30, breakoutLookback = 20, cooldownBars = 2, dailyLossHaltHours = 24;
+    private bool allowLong = true, allowShort, dynamicUniverse;
+    private bool saving, succeeded, catalogLoading, emergencyStopArmed;
+    private bool emergencyFocusPending;
+    private bool scenarioLoading;
+    private bool naturalLanguageApplying, naturalLanguageApplySucceeded;
+    private string naturalLanguageInput = string.Empty;
+    private string? naturalLanguageApplyMessage;
+    private NaturalLanguageStrategyDraft? naturalLanguageDraft;
+    private IReadOnlyList<string> alternativeTimeframes = [];
+    private bool canUseExpert;
+    private bool canUseTelegram, canUseTestnet;
+    private bool CanWrite => WorkspaceRolePermissions.CanWrite(execution?.Role);
+    private int maxUniverseSize = PlanCatalog.Paper.MaxUniverseSize;
+    private string currentPlanName = PlanCatalog.Paper.Name;
+    private Guid? editingDefinitionId;
+    private string? message;
+    private ElementReference emergencyArmButton;
+    private ElementReference emergencyConfirmButton;
+    private string? selectedSettlementAsset;
+    private string previewSymbol = string.Empty;
+    private string? previewError, scenarioInputHash;
+    private DateTimeOffset? previewCandleAt;
+    private StrategyPriceScenario? priceScenario;
+    private InstrumentCatalogItem? previewInstrument;
+    private StrategyGoal? selectedGoal;
+    private string? appliedTemplateCode;
+    private readonly List<string> selectedPairs = [];
+    private IReadOnlyList<InstrumentCatalogItem> catalogResults = [];
+    private InstrumentSearchGuidance? catalogGuidance;
+    private readonly HashSet<Guid> selectedComparisonVersions = [];
+    private DateTime comparisonStart = DateTime.UtcNow.Date.AddDays(-180);
+    private DateTime comparisonEnd = DateTime.UtcNow.Date;
+    private bool comparisonStartValid = true, comparisonEndValid = true;
+    private static readonly System.Globalization.CultureInfo TrCulture = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+    // Strips trailing zeros (40.00 -> 40) so select options match the stored value.
+    private static decimal Normalize(decimal value) => value / 1.000000000000000000000000000000000m;
+    private decimal MaxOpenRiskPercent => editorMode == StrategyEditorMode.Simple ? Math.Min(10m, riskPercent * maxPositions) : maxTotalRiskPercent;
+    private decimal WorstCaseRiskAmount => initialCapital * MaxOpenRiskPercent / 100m;
+    private int EffectiveUniverseSize => dynamicUniverse ? Math.Clamp(universeSize, 1, Math.Max(1, selectedPairs.Count)) : selectedPairs.Count;
+    private decimal RoundTripCostBps => 15m + 2m * (2m + slippageBps);
+    private decimal EffectiveMaximumSymbolFraction => (editorMode == StrategyEditorMode.Simple ? targetAllocationPercent switch { 15m => 20m, 30m => 35m, _ => 50m } : maxSymbolPercent) / 100m;
+    private string CurrentScenarioInputHash => FormattableString.Invariant($"{previewSymbol}|{signalTimeframe}|{atrPeriod}|{initialCapital}|{riskPercent}|{targetAllocationPercent}|{EffectiveMaximumSymbolFraction}|{stopAtr}|{takeProfitR}|{trailingAtr}|{allowLong}|{allowShort}");
+    private bool ScenarioIsStale => scenarioInputHash != CurrentScenarioInputHash;
+    private IEnumerable<StrategyTemplate> SelectedGoalTemplates => selectedGoal is { } goal
+        ? StrategyTemplateCatalog.All.Where(template => template.Goal == goal)
+        : [];
+    private StrategyNextAction NextAction
+    {
+        get
+        {
+            var strategyAction = StrategyNextActionPolicy.Decide(strategyVersions, backtests, deployments);
+            if (guidedMode) return strategyAction;
+            return WorkspaceJourneyNextActionPolicy.Decide(strategyAction, operationalHealth, deployments,
+                new(canUseTelegram, canUseTestnet, DateTimeOffset.UtcNow));
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        execution = await WorkspaceContext.RequireAsync();
+        canUseExpert = await Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.StrategyLab);
+        var comparisonTask = Engine.GetStrategyComparisonAsync();
+        var listTask = Strategies.ListAsync(execution.WorkspaceId, execution.UserId);
+        var backtestTask = Operations.ListBacktestsAsync(execution.WorkspaceId, execution.UserId);
+        var deploymentTask = Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+        var versionTask = Strategies.ListVersionsAsync(execution.WorkspaceId, execution.UserId);
+        var billingTask = Billing.GetAsync(execution.WorkspaceId, execution.UserId);
+        var telegramEntitlementTask = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.Telegram);
+        var testnetEntitlementTask = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.ExchangeTestnet);
+        await Task.WhenAll(comparisonTask, listTask, backtestTask, deploymentTask, versionTask, billingTask,
+            telegramEntitlementTask, testnetEntitlementTask);
+        comparison = comparisonTask.Result;
+        savedStrategies = listTask.Result;
+        backtests = backtestTask.Result;
+        deployments = deploymentTask.Result;
+        strategyVersions = versionTask.Result;
+        var plan = PlanCatalog.Get(billingTask.Result.CurrentPlanCode);
+        maxUniverseSize = plan.MaxUniverseSize;
+        currentPlanName = plan.Name;
+        canUseTelegram = telegramEntitlementTask.Result;
+        canUseTestnet = testnetEntitlementTask.Result;
+        try { operationalHealth = await OperationalHealth.GetAsync(execution.WorkspaceId, execution.UserId); }
+        catch { operationalHealth = null; }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (wizardFocusPending && guidedMode) { wizardFocusPending = false; await wizardHeading.FocusAsync(); }
+        if (!emergencyFocusPending)
+            return;
+
+        emergencyFocusPending = false;
+        await (emergencyStopArmed ? emergencyConfirmButton : emergencyArmButton).FocusAsync();
+    }
+
+    private void ArmEmergencyStop()
+    {
+        emergencyStopArmed = true;
+        emergencyFocusPending = true;
+    }
+
+    private void DisarmEmergencyStop()
+    {
+        emergencyStopArmed = false;
+        emergencyFocusPending = true;
+    }
+
+    private void SelectGoal(StrategyGoal goal)
+    {
+        selectedGoal = goal;
+        appliedTemplateCode = null;
+        message = null;
+    }
+
+    private void InterpretNaturalLanguageDraft()
+    {
+        naturalLanguageDraft = NaturalLanguageStrategyDraftParser.Parse(naturalLanguageInput);
+        naturalLanguageApplyMessage = null;
+        naturalLanguageApplySucceeded = false;
+    }
+
+    private async Task ApplyNaturalLanguageDraftAsync()
+    {
+        if (execution is null || naturalLanguageDraft is not { HasChanges: true } draft || !CanWrite) return;
+        naturalLanguageApplying = true;
+        naturalLanguageApplyMessage = null;
+        naturalLanguageApplySucceeded = false;
+        try
+        {
+            var targetMarket = draft.MarketType ?? marketType;
+            if (draft.RequestedPairs.Count == 0 && selectedPairs.Count > 0 && targetMarket != marketType)
+                throw new InvalidOperationException("Piyasa türü değişirken mevcut coinler korunamaz. Yeni piyasa için çiftleri açıklamaya BTC/TRY biçiminde ekleyin veya önce mevcut coinleri kaldırın.");
+            if (targetMarket == MarketType.Spot && draft.AllowShort == true)
+                throw new InvalidOperationException("Spot stratejide SHORT yönü uygulanamaz.");
+            if (draft.RequestedPairs.Count > maxUniverseSize)
+                throw new InvalidOperationException($"{currentPlanName} planında en fazla {maxUniverseSize} işlem çifti seçebilirsiniz.");
+
+            var verified = new List<InstrumentCatalogItem>();
+            foreach (var pair in draft.RequestedPairs)
+            {
+                TradingPairNormalizer.TrySplit(pair, out var pairBase, out var pairQuote);
+                var matches = await Instruments.SearchAsync(execution.WorkspaceId, execution.UserId,
+                    targetMarket, pairQuote, pairBase, 20, includeUnavailable: true);
+                var exact = matches.FirstOrDefault(item => item.MarketType == targetMarket &&
+                    item.Status == InstrumentStatus.Active &&
+                    string.Equals(item.BaseAsset, pairBase, StringComparison.Ordinal) &&
+                    string.Equals(item.QuoteAsset, pairQuote, StringComparison.Ordinal));
+                if (exact is null)
+                    throw new InvalidOperationException($"{pair} seçili piyasada güncel ve aktif borsa kataloğunda doğrulanamadı. Form değiştirilmedi.");
+                if (verified.Count > 0 && !string.Equals(verified[0].SettlementAsset, exact.SettlementAsset, StringComparison.Ordinal))
+                    throw new InvalidOperationException($"{pair}, diğer çiftlerden farklı bir settlement varlığı kullanıyor. Form değiştirilmedi.");
+                verified.Add(exact);
+            }
+
+            reviewedAmountsHash = null;
+            editingDefinitionId = null;
+            selectedGoal = null;
+            appliedTemplateCode = null;
+            editorMode = StrategyEditorMode.Simple;
+            marketType = targetMarket;
+            signalTimeframe = draft.SignalTimeframe ?? signalTimeframe;
+            regimeTimeframe = draft.RegimeTimeframe ?? regimeTimeframe;
+            riskPercent = draft.RiskPercent ?? riskPercent;
+            maxPositions = draft.MaxPositions ?? maxPositions;
+            maxDrawdownPercent = draft.MaxDrawdownPercent ?? maxDrawdownPercent;
+            dailyLossPercent = draft.DailyLossPercent ?? dailyLossPercent;
+            maxHoldHours = draft.MaxHoldHours ?? maxHoldHours;
+            stopAtr = draft.StopAtr ?? stopAtr;
+            takeProfitR = draft.TakeProfitR ?? takeProfitR;
+            allowLong = draft.AllowLong ?? allowLong;
+            allowShort = targetMarket == MarketType.Spot ? false : draft.AllowShort ?? allowShort;
+
+            if (verified.Count > 0)
+            {
+                selectedPairs.Clear();
+                selectedPairs.AddRange(verified.Select(item => $"{item.BaseAsset}/{item.QuoteAsset}"));
+                quoteAsset = verified[0].QuoteAsset;
+                selectedSettlementAsset = verified[0].SettlementAsset;
+                baseAsset = verified[0].BaseAsset;
+                previewSymbol = selectedPairs[0];
+            }
+            ClearScenario();
+            catalogResults = [];
+            catalogGuidance = null;
+            message = null;
+            succeeded = true;
+            naturalLanguageApplySucceeded = true;
+            if (guidedMode) NavigateWizard(2, clearMessage: false);
+            naturalLanguageApplyMessage = verified.Count > 0
+                ? $"Taslak forma uygulandı; {verified.Count} coin çifti güncel borsa kataloğunda doğrulandı. Kaydetmeden önce bakiye ve hacim eşiğini gözden geçirin."
+                : "Taslak forma uygulandı. Coin seçimi değişmedi; kaydetmeden önce tüm alanları gözden geçirin.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException)
+        {
+            naturalLanguageApplyMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Doğal dil strateji taslağı uygulanamadı. WorkspaceId={WorkspaceId}", execution?.WorkspaceId);
+            naturalLanguageApplyMessage = "Taslak uygulanamadı. Ayarlar değiştirilmedi; lütfen yeniden deneyin.";
+        }
+        finally
+        {
+            naturalLanguageApplying = false;
+        }
+    }
+
+    private async Task ExecuteNextActionAsync()
+    {
+        var action = NextAction;
+        switch (action.Kind)
+        {
+            case StrategyNextActionKind.QueueBacktest when action.StrategyVersionId is { } versionId:
+                await QueueBacktestAsync(versionId);
+                break;
+            case StrategyNextActionKind.WaitForBacktest:
+                await RefreshOperationalStateAsync();
+                break;
+            case StrategyNextActionKind.ReviewStrategy when action.StrategyVersionId is { } reviewVersionId:
+                ReviewFailedVersion(reviewVersionId);
+                break;
+            case StrategyNextActionKind.CreatePaper when action.BacktestRunId is { } runId:
+                var run = backtests.FirstOrDefault(item => item.Id == runId);
+                if (run is not null) await CreatePaperAsync(run);
+                break;
+        }
+    }
+
+    private async Task RefreshOperationalStateAsync()
+    {
+        if (execution is null) return;
+        saving = true;
+        message = null;
+        try
+        {
+            var backtestTask = Operations.ListBacktestsAsync(execution.WorkspaceId, execution.UserId);
+            var deploymentTask = Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+            var versionTask = Strategies.ListVersionsAsync(execution.WorkspaceId, execution.UserId);
+            var billingTask = Billing.GetAsync(execution.WorkspaceId, execution.UserId);
+            var expertTask = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.StrategyLab);
+            var telegramTask = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.Telegram);
+            var testnetTask = Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.ExchangeTestnet);
+            await Task.WhenAll(backtestTask, deploymentTask, versionTask, billingTask, expertTask, telegramTask, testnetTask);
+            backtests = backtestTask.Result;
+            deployments = deploymentTask.Result;
+            strategyVersions = versionTask.Result;
+            var plan = PlanCatalog.Get(billingTask.Result.CurrentPlanCode);
+            maxUniverseSize = plan.MaxUniverseSize;
+            currentPlanName = plan.Name;
+            canUseExpert = expertTask.Result;
+            canUseTelegram = telegramTask.Result;
+            canUseTestnet = testnetTask.Result;
+            var healthAvailable = true;
+            try { operationalHealth = await OperationalHealth.GetAsync(execution.WorkspaceId, execution.UserId); }
+            catch { operationalHealth = null; healthAvailable = false; }
+            succeeded = true;
+            message = healthAvailable
+                ? "Strateji, backtest, paper ve entegrasyon durumu yenilendi."
+                : "Strateji ve paper durumu yenilendi; entegrasyon sağlık özeti alınamadığı için yeni entegrasyon adımı önerilmedi.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Strateji çalışma durumu yenilenemedi. WorkspaceId={WorkspaceId}", execution.WorkspaceId);
+            succeeded = false;
+            message = "Strateji ve çalışma durumu yenilenemedi. Lütfen yeniden deneyin.";
+        }
+        finally { saving = false; }
+    }
+
+    private void ApplyTemplate(string code)
+    {
+        var template = StrategyTemplateCatalog.GetRequired(code);
+        reviewedAmountsHash = null;
+        selectedGoal = template.Goal;
+        appliedTemplateCode = template.Code;
+        editingDefinitionId = null;
+        editorMode = StrategyEditorMode.Simple;
+        strategyName = $"{template.Name} stratejim";
+        marketType = template.MarketType;
+        signalTimeframe = template.SignalTimeframe;
+        regimeTimeframe = template.RegimeTimeframe;
+        riskPercent = template.RiskPercent;
+        maxPositions = template.MaxPositions;
+        maxTotalRiskPercent = Math.Min(10m, template.RiskPercent * template.MaxPositions);
+        targetAllocationPercent = template.TargetAllocationPercent;
+        maxDrawdownPercent = template.MaxDrawdownPercent;
+        dailyLossPercent = template.DailyLossPercent;
+        maxConsecutiveLosses = template.MaxConsecutiveLosses;
+        maxHoldHours = template.MaxHoldHours;
+        universeLookbackDays = 30;
+        stopAtr = template.StopAtr;
+        takeProfitR = template.TakeProfitR;
+        takeProfitFractionPercent = template.TakeProfitFractionPercent;
+        trailingAtr = template.TrailingAtr;
+        allowLong = true;
+        allowShort = template.AllowShort;
+        dynamicUniverse = template.DynamicUniverse;
+        universeSize = Math.Min(20, maxUniverseSize);
+        quoteAsset = template.MarketType == MarketType.Spot ? "TRY" : "USDT";
+        baseAsset = "BTC";
+        selectedPairs.Clear();
+        selectedSettlementAsset = null;
+        previewSymbol = string.Empty;
+        ClearScenario();
+        denylistText = string.Empty;
+        catalogResults = [];
+        catalogGuidance = null;
+        succeeded = true;
+        message = $"{template.Name} yaklaşımı seçildi. Şimdi denemek istediğin coinleri ekle.";
+    }
+
+    private async Task SearchCatalogAsync()
+    {
+        if (execution is null) return;
+        catalogLoading = true; message = null; catalogResults = []; catalogGuidance = null;
+        try
+        {
+            var quote = quoteAsset.Trim().ToUpperInvariant();
+            var query = baseAsset.Trim().ToUpperInvariant();
+            if (quote.Length is < 2 or > 15 || query.Length is < 2 or > 15)
+                throw new InvalidOperationException("Coin ve kotasyon kodunu girin.");
+            catalogResults = await Instruments.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, quote, query, 20, includeUnavailable: true);
+            if (catalogResults.Count == 0)
+            {
+                var candidates = await Instruments.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, null, query, 100, includeUnavailable: false);
+                catalogGuidance = InstrumentSearchGuidancePolicy.Create(query, quote, SelectedQuoteAsset, selectedSettlementAsset, candidates);
+                succeeded = false;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { catalogResults = []; catalogGuidance = null; succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Coin kataloğu aranamadı. WorkspaceId={WorkspaceId}", execution.WorkspaceId);
+            catalogResults = [];
+            catalogGuidance = null;
+            succeeded = false;
+            message = "Coin kataloğu şu anda aranamadı. Seçimleriniz değiştirilmedi; lütfen yeniden deneyin.";
+        }
+        finally { catalogLoading = false; }
+    }
+
+    private async Task SearchExampleAsync(string baseCode, string quoteCode)
+    {
+        baseAsset = baseCode; quoteAsset = quoteCode;
+        await SearchCatalogAsync();
+    }
+
+    private void SelectCatalogInstrument(InstrumentCatalogItem instrument)
+    {
+        try
+        {
+            if (instrument.MarketType != marketType || instrument.Status != InstrumentStatus.Active)
+                throw new InvalidOperationException("Bu işlem çifti artık seçili piyasada aktif değil.");
+            if (IsCoinLimitBlocking(instrument))
+                throw new InvalidOperationException($"{currentPlanName} planında en fazla {maxUniverseSize} işlem çifti seçebilirsiniz.");
+            if (selectedSettlementAsset is not null && !string.Equals(selectedSettlementAsset, instrument.SettlementAsset, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Bu strateji {selectedSettlementAsset} ile muhasebeleştiriliyor. {instrument.SettlementAsset} settlement kullanan çift için ayrı bir strateji oluşturun.");
+            AddNormalizedPair($"{instrument.BaseAsset}/{instrument.QuoteAsset}");
+            selectedSettlementAsset ??= instrument.SettlementAsset;
+            if (string.IsNullOrWhiteSpace(previewSymbol)) previewSymbol = selectedPairs[0];
+            catalogResults = [];
+            catalogGuidance = null;
+            message = null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Coin seçimi uygulanamadı. WorkspaceId={WorkspaceId}", execution?.WorkspaceId);
+            succeeded = false;
+            message = "Coin seçimi uygulanamadı. Mevcut seçimlerinizi kontrol edip yeniden deneyin.";
+        }
+    }
+    private void AddNormalizedPair(string pair)
+    {
+        var normalized = TradingPairNormalizer.Normalize(pair);
+        if (TradingPairNormalizer.TrySplit(normalized, out _, out var newQuote))
+        {
+            var existingQuote = selectedPairs.Select(item => TradingPairNormalizer.TrySplit(item, out _, out var quote) ? quote : null).FirstOrDefault(item => item is not null);
+            if (existingQuote is not null && !string.Equals(existingQuote, newQuote, StringComparison.Ordinal))
+                throw new InvalidOperationException($"Bu strateji {existingQuote} ile muhasebeleştiriliyor. {newQuote} çifti için ayrı bir strateji oluşturun.");
+            quoteAsset = newQuote;
+        }
+        if (!selectedPairs.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        {
+            if (selectedPairs.Count >= maxUniverseSize)
+                throw new InvalidOperationException($"{currentPlanName} planında en fazla {maxUniverseSize} işlem çifti seçebilirsiniz.");
+            var followedAllSelectedPairs = universeSize >= selectedPairs.Count;
+            selectedPairs.Add(normalized);
+            if (dynamicUniverse && followedAllSelectedPairs) universeSize = selectedPairs.Count;
+        }
+    }
+    private void RemovePair(string pair)
+    {
+        selectedPairs.Remove(pair);
+        universeSize = Math.Min(universeSize, Math.Max(1, selectedPairs.Count));
+        if (selectedPairs.Count == 0) selectedSettlementAsset = null;
+        if (string.Equals(previewSymbol, pair, StringComparison.OrdinalIgnoreCase))
+        {
+            previewSymbol = selectedPairs.FirstOrDefault() ?? string.Empty;
+            ClearScenario();
+        }
+    }
+
+    private void ToggleDynamicUniverse(ChangeEventArgs args)
+    {
+        dynamicUniverse = args.Value is true || bool.TryParse(args.Value?.ToString(), out var enabled) && enabled;
+        if (dynamicUniverse) universeSize = selectedPairs.Count > 0 ? selectedPairs.Count : 1;
+    }
+
+    private async Task LoadScenarioAsync()
+    {
+        if (execution is null || string.IsNullOrWhiteSpace(previewSymbol)) return;
+        scenarioLoading = true;
+        previewError = null;
+        alternativeTimeframes = [];
+        try
+        {
+            if (!TradingPairNormalizer.TrySplit(previewSymbol, out var baseCode, out var pairQuote))
+                throw new InvalidOperationException("Önizleme için geçerli bir işlem çifti seçin.");
+            var catalog = await Instruments.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, pairQuote, baseCode, 20);
+            var normalizedSymbol = $"{baseCode}{pairQuote}";
+            previewInstrument = catalog.SingleOrDefault(x => x.Symbol == normalizedSymbol)
+                ?? throw new InvalidOperationException("Seçili işlem çifti güncel Binance kataloğunda aktif değil.");
+            var candles = await Instruments.GetRecentClosedCandlesAsync(
+                execution.WorkspaceId, execution.UserId, marketType, normalizedSymbol, signalTimeframe, Math.Max(30, atrPeriod + 2));
+            var atr = StrategyPriceScenarioCalculator.TryCalculateAtr(candles, atrPeriod)
+                ?? throw new InvalidOperationException("ATR hesaplamak için yeterli ve geçerli kapanmış mum bulunamadı.");
+            var latest = candles.OrderBy(x => x.Timestamp).Last();
+            priceScenario = StrategyPriceScenarioCalculator.Calculate(new(
+                latest.Close, atr, initialCapital, riskPercent / 100m, targetAllocationPercent / 100m,
+                EffectiveMaximumSymbolFraction, stopAtr, takeProfitR, trailingAtr,
+                previewInstrument.TickSize, previewInstrument.StepSize, previewInstrument.MinimumQuantity, previewInstrument.MinimumNotional, allowShort));
+            previewCandleAt = latest.Timestamp;
+            scenarioInputHash = CurrentScenarioInputHash;
+        }
+        catch (InvalidOperationException ex)
+        {
+            ClearScenario();
+            if (ex.Message.StartsWith("ATR hesaplamak için yeterli", StringComparison.Ordinal))
+            {
+                alternativeTimeframes = await FindAlternativeTimeframesAsync();
+                previewError = alternativeTimeframes.Count == 0
+                    ? "Bu coin için seçili ATR periyodunu hesaplayacak kadar kapanmış mum bulunamadı. ATR periyodunu düşürün veya daha uzun veri geçmişi oluşmasını bekleyin."
+                    : "Seçili zaman diliminde ATR için yeterli kapanmış mum yok. Aşağıdaki daha sık zaman dilimleri aynı coin için hesaplanabilir veri içeriyor.";
+            }
+            else previewError = ex.Message;
+        }
+        catch
+        {
+            ClearScenario();
+            previewError = "Piyasa verisi şu anda alınamadı. Bir süre sonra yeniden deneyin.";
+        }
+        finally { scenarioLoading = false; }
+    }
+
+    private void ClearScenario()
+    {
+        priceScenario = null;
+        previewInstrument = null;
+        previewCandleAt = null;
+        scenarioInputHash = null;
+    }
+
+    private void OnPreviewSymbolChanged()
+    {
+        previewError = null;
+        alternativeTimeframes = [];
+        ClearScenario();
+    }
+
+    private async Task<IReadOnlyList<string>> FindAlternativeTimeframesAsync()
+    {
+        if (execution is null || !TradingPairNormalizer.TrySplit(previewSymbol, out var baseCode, out var pairQuote)) return [];
+        var symbol = $"{baseCode}{pairQuote}";
+        var available = new List<string>();
+        foreach (var candidate in TimeframeCoverageGuidancePolicy.FinerCandidates(signalTimeframe))
+        {
+            try
+            {
+                var candles = await Instruments.GetRecentClosedCandlesAsync(
+                    execution.WorkspaceId, execution.UserId, marketType, symbol, candidate, Math.Max(30, atrPeriod + 2));
+                if (StrategyPriceScenarioCalculator.TryCalculateAtr(candles, atrPeriod) is not null)
+                    available.Add(candidate);
+            }
+            catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException)
+            {
+                // Guidance is best effort; the original actionable error remains visible.
+            }
+        }
+        return available;
+    }
+
+    private async Task UseAlternativeTimeframeAsync(string timeframe)
+    {
+        if (!TimeframeCoverageGuidancePolicy.FinerCandidates(signalTimeframe).Contains(timeframe, StringComparer.Ordinal)) return;
+        signalTimeframe = timeframe;
+        alternativeTimeframes = [];
+        reviewedAmountsHash = null;
+        await LoadScenarioAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (execution is null) return;
+        saving = true; message = null;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(strategyName)) throw new InvalidOperationException("Stratejine bir ad ver.");
+            if (initialCapital <= 0 || initialCapital > 100_000_000m) throw new InvalidOperationException("Sanal bakiye sıfırdan büyük, 100.000.000 veya daha küçük olmalı.");
+            if (!AmountsReviewed) throw new InvalidOperationException("Paper bakiyesi ve hacim eşiğini seçilen para birimi için gözden geçirip onaylayın.");
+            if (!allowLong && !allowShort) throw new InvalidOperationException("En az bir işlem yönü seçin.");
+            if (selectedPairs.Count == 0) throw new InvalidOperationException("En az bir işlem çifti ekleyin.");
+            if (selectedPairs.Count > maxUniverseSize) throw new InvalidOperationException($"{currentPlanName} planında en fazla {maxUniverseSize} işlem çifti seçebilirsiniz.");
+            if (marketType == MarketType.Spot && allowShort) throw new InvalidOperationException("Spot paper stratejisinde SHORT yönünü kapatın. Short yalnız perpetual piyasada kullanılabilir.");
+            var normalizedQuote = quoteAsset.Trim().ToUpperInvariant();
+            var catalogMatches = new List<InstrumentCatalogItem>();
+            foreach (var pair in selectedPairs)
+            {
+                if (!TradingPairNormalizer.TrySplit(pair, out var baseCode, out var pairQuote) || pairQuote != normalizedQuote)
+                    throw new InvalidOperationException("Tüm işlem çiftleri seçilen kotasyon varlığıyla eşleşmelidir.");
+                var found = await Instruments.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, normalizedQuote, baseCode, 20);
+                var expectedSymbol = $"{baseCode}{pairQuote}";
+                var exact = found.SingleOrDefault(item => item.Symbol == expectedSymbol)
+                    ?? throw new InvalidOperationException($"{pair} seçili piyasanın güncel Binance kataloğunda aktif değil.");
+                catalogMatches.Add(exact);
+            }
+            var benchmarkCandidates = await Instruments.SearchAsync(
+                execution.WorkspaceId, execution.UserId, marketType, normalizedQuote, "BTC", 20);
+            var benchmark = BenchmarkSelectionPolicy.Resolve(
+                marketType, normalizedQuote, catalogMatches, benchmarkCandidates);
+            var snapshotInstruments = catalogMatches.Append(benchmark).DistinctBy(item => item.Id).ToArray();
+            var snapshot = await Instruments.CreateSnapshotAsync(execution.WorkspaceId, execution.UserId,
+                snapshotInstruments.Select(item => item.Id).ToArray(),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    provider = "BINANCE",
+                    market_type = marketType.ToString(),
+                    quote_asset = normalizedQuote,
+                    selected_instruments = selectedPairs,
+                    benchmark_symbol = benchmark.Symbol
+                }));
+            var excluded = ParseDenylist(normalizedQuote);
+            var config = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                provider = "BINANCE",
+                initial_capital = initialCapital,
+                quote_amounts_review_hash = reviewedAmountsHash,
+                market_type = marketType == MarketType.Spot ? "spot" : "perpetual",
+                quote_asset = normalizedQuote,
+                settlement_asset = catalogMatches[0].SettlementAsset,
+                benchmark_symbol = benchmark.Symbol,
+                timeframe = signalTimeframe,
+                signal_timeframe = signalTimeframe,
+                regime_timeframe = regimeTimeframe,
+                selected_instruments = selectedPairs,
+                excluded_instruments = excluded,
+                dynamic_universe = dynamicUniverse,
+                universe_size = EffectiveUniverseSize,
+                universe_lookback_days = universeLookbackDays,
+                universe_min_history_bars = signalTimeframe == "15m" ? 2_880 : signalTimeframe == "1h" ? 720 : 180,
+                risk_per_trade = riskPercent / 100m,
+                max_positions = maxPositions,
+                max_total_risk = editorMode == StrategyEditorMode.Simple
+                    ? Math.Max(riskPercent / 100m, Math.Min(0.10m, riskPercent / 100m * maxPositions))
+                    : maxTotalRiskPercent / 100m,
+                max_gross_notional = maxGrossPercent / 100m,
+                max_symbol_notional = editorMode == StrategyEditorMode.Simple ? targetAllocationPercent switch { 15m => 0.20m, 30m => 0.35m, _ => 0.50m } : maxSymbolPercent / 100m,
+                target_position_allocation = targetAllocationPercent / 100m,
+                max_cluster_risk = maxClusterRiskPercent / 100m,
+                max_cluster_positions = maxClusterPositions,
+                max_drawdown = maxDrawdownPercent / 100m,
+                daily_loss_limit = dailyLossPercent / 100m,
+                daily_loss_halt_hours = dailyLossHaltHours,
+                max_consecutive_losses = maxConsecutiveLosses,
+                cooldown_bars = cooldownBars,
+                max_hold_bars = 0,
+                max_hold_hours = maxHoldHours,
+                allowed_directions = new[] { allowLong ? "LONG" : null, allowShort ? "SHORT" : null }.Where(x => x is not null),
+                atr_period = atrPeriod,
+                adx_period = adxPeriod,
+                stop_atr_multiplier = stopAtr,
+                trailing_atr_multiplier = trailingAtr,
+                tp1_r_multiple = takeProfitR,
+                tp1_fraction = takeProfitFractionPercent / 100m,
+                adx_threshold = adxThreshold,
+                efficiency_threshold = efficiencyThreshold,
+                continuation_adx_threshold = continuationAdxThreshold,
+                continuation_efficiency_threshold = continuationEfficiencyThreshold,
+                continuation_momentum_atr = continuationMomentumAtr,
+                breakout_lookback = breakoutLookback,
+                trigger_volume_ratio = triggerVolumeRatio,
+                max_extension_atr = maxExtensionAtr,
+                regime_atr_floor_ratio = regimeAtrFloorRatio,
+                beta_min = betaMin,
+                beta_max = betaMax,
+                max_atr_pct = maxAtrPercent,
+                min_quote_volume = minimumQuoteVolume,
+                min_net_r_multiple = minimumNetR,
+                slippage_bps = slippageBps,
+                gap_slippage_pct = 0m,
+                editor_mode = editorMode.ToString()
+            });
+            Guid? savedDefinitionId = editingDefinitionId;
+            if (editingDefinitionId is { } definitionId)
+                await Strategies.CreateVersionAsync(new(execution.WorkspaceId, execution.UserId, definitionId, editorMode, config, 1, "alpheon-core-v1", snapshot.Id, "Strateji Stüdyosu parametre güncellemesi"));
+            else
+            {
+                var template = appliedTemplateCode is null ? null : StrategyTemplateCatalog.GetRequired(appliedTemplateCode);
+                var description = template is null
+                    ? "Strateji Stüdyosu üzerinden oluşturuldu."
+                    : $"{template.Name} yönlendirmeli başlangıç şablonundan oluşturuldu.";
+                var changeNote = template is null ? "İlk sürüm" : $"{template.Name} şablonundan ilk sürüm";
+                var createdStrategy = await Strategies.CreateAsync(new(execution.WorkspaceId, execution.UserId, strategyName, description, editorMode, config, 1, "alpheon-core-v1", snapshot.Id, changeNote));
+                savedDefinitionId = createdStrategy.Id;
+            }
+            savedStrategies = await Strategies.ListAsync(execution.WorkspaceId, execution.UserId);
+            strategyVersions = await Strategies.ListVersionsAsync(execution.WorkspaceId, execution.UserId);
+            editingDefinitionId = guidedMode ? savedDefinitionId : null;
+            succeeded = true; message = "Stratejin kaydedildi. Şimdi geçmiş verilerle test edebilirsin; henüz bir işlem başlatılmadı.";
+            if (guidedMode) NavigateWizard(4, clearMessage: false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Strateji sürümü kaydedilemedi. WorkspaceId={WorkspaceId}", execution.WorkspaceId);
+            succeeded = false;
+            message = "Strateji sürümü kaydedilemedi. Ayarlarınızı koruduk; lütfen yeniden deneyin.";
+        }
+        finally { saving = false; emergencyStopArmed = false; }
+    }
+
+    private async Task QueueBacktestAsync(Guid versionId)
+    {
+        if (execution is null) return;
+        saving = true; message = null;
+        try
+        {
+            var end = DateTimeOffset.UtcNow.Date;
+            var start = end.AddDays(canUseExpert ? -180 : -30);
+            await Operations.QueueBacktestAsync(new(execution.WorkspaceId, execution.UserId, versionId, start, end));
+            backtests = await Operations.ListBacktestsAsync(execution.WorkspaceId, execution.UserId);
+            succeeded = true; message = "Backtest kuyruğa alındı. Sayfayı yenilediğinizde çalışma sonucu ve kabul kapıları görünecek.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Backtest kuyruğa alınamadı. WorkspaceId={WorkspaceId} StrategyVersionId={StrategyVersionId}", execution.WorkspaceId, versionId);
+            succeeded = false;
+            message = "Backtest kuyruğa alınamadı. Strateji sürümünüz değişmedi; lütfen yeniden deneyin.";
+        }
+        finally { saving = false; }
+    }
+
+    private void ReviewFailedVersion(Guid versionId)
+    {
+        var version = strategyVersions.FirstOrDefault(item => item.VersionId == versionId);
+        var strategy = version is null ? null : savedStrategies.FirstOrDefault(item => item.Id == version.StrategyDefinitionId);
+        if (strategy is null)
+        {
+            succeeded = false;
+            message = "Bu backtestin strateji sürümü artık görüntülenemiyor. Sistem sağlığını ve faaliyet geçmişini kontrol edin.";
+            return;
+        }
+        EditStrategy(strategy);
+    }
+
+    private void ToggleComparisonVersion(Guid versionId, bool selected)
+    {
+        if (!selected) { selectedComparisonVersions.Remove(versionId); return; }
+        if (selectedComparisonVersions.Count >= 3)
+        {
+            succeeded = false;
+            message = "Aynı anda en fazla üç sürüm karşılaştırılabilir.";
+            return;
+        }
+        selectedComparisonVersions.Add(versionId);
+    }
+
+    private async Task QueueComparisonAsync()
+    {
+        if (!comparisonStartValid || !comparisonEndValid) { message = "Başlangıç ve bitiş tarihlerini gg/aa/yyyy biçiminde düzeltin."; succeeded = false; return; }
+        if (execution is null) return;
+        saving = true; message = null;
+        try
+        {
+            var runs = await Operations.QueueComparisonAsync(new(
+                execution.WorkspaceId,
+                execution.UserId,
+                selectedComparisonVersions.ToArray(),
+                new DateTimeOffset(DateTime.SpecifyKind(comparisonStart.Date, DateTimeKind.Utc)),
+                new DateTimeOffset(DateTime.SpecifyKind(comparisonEnd.Date, DateTimeKind.Utc))));
+            backtests = await Operations.ListBacktestsAsync(execution.WorkspaceId, execution.UserId);
+            succeeded = true;
+            message = $"{runs.Count} sürümlü karşılaştırma aynı tarih kesitiyle kuyruğa alındı.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Strateji karşılaştırması kuyruğa alınamadı. WorkspaceId={WorkspaceId}", execution.WorkspaceId);
+            succeeded = false;
+            message = "Karşılaştırma kuyruğa alınamadı. Seçili sürümler korunuyor; lütfen yeniden deneyin.";
+        }
+        finally { saving = false; }
+    }
+
+    private void EditStrategy(StrategySummary strategy)
+    {
+        reviewedAmountsHash = null;
+        if (strategy.LatestVersion is null) return;
+        using var document = System.Text.Json.JsonDocument.Parse(strategy.LatestVersion.CanonicalConfigJson);
+        var root = document.RootElement;
+        selectedGoal = null;
+        appliedTemplateCode = null;
+        editingDefinitionId = strategy.Id;
+        strategyName = strategy.Name;
+        editorMode = canUseExpert && Text(root, "editor_mode") == "Expert" ? StrategyEditorMode.Expert : StrategyEditorMode.Simple;
+        marketType = Text(root, "market_type") == "perpetual" ? MarketType.Perpetual : MarketType.Spot;
+        quoteAsset = Text(root, "quote_asset") ?? "TRY";
+        selectedSettlementAsset = Text(root, "settlement_asset") ?? quoteAsset;
+        signalTimeframe = Text(root, "signal_timeframe") ?? "1h";
+        regimeTimeframe = Text(root, "regime_timeframe") ?? "4h";
+        riskPercent = Decimal(root, "risk_per_trade", 0.01m) * 100m;
+        initialCapital = Decimal(root, "initial_capital", 1_000m);
+        maxPositions = Integer(root, "max_positions", 2);
+        dynamicUniverse = Boolean(root, "dynamic_universe");
+        universeSize = Integer(root, "universe_size", 20);
+        stopAtr = Normalize(Decimal(root, "stop_atr_multiplier", 1.5m));
+        trailingAtr = Normalize(Decimal(root, "trailing_atr_multiplier", 2.4m));
+        takeProfitR = Normalize(Decimal(root, "tp1_r_multiple", 1.5m));
+        takeProfitFractionPercent = Normalize(Decimal(root, "tp1_fraction", 0.40m) * 100m);
+        targetAllocationPercent = Normalize(Decimal(root, "target_position_allocation", 0.45m) * 100m);
+        maxDrawdownPercent = Normalize(Decimal(root, "max_drawdown", 0.10m) * 100m);
+        dailyLossPercent = Normalize(Decimal(root, "daily_loss_limit", 0.025m) * 100m);
+        maxConsecutiveLosses = Integer(root, "max_consecutive_losses", 4);
+        maxHoldHours = Integer(root, "max_hold_hours", 72);
+        maxTotalRiskPercent = Decimal(root, "max_total_risk", 0.02m) * 100m;
+        maxGrossPercent = Decimal(root, "max_gross_notional", 0.90m) * 100m;
+        maxSymbolPercent = Decimal(root, "max_symbol_notional", 0.50m) * 100m;
+        maxClusterRiskPercent = Decimal(root, "max_cluster_risk", 0.01m) * 100m;
+        maxClusterPositions = Integer(root, "max_cluster_positions", 1);
+        atrPeriod = Integer(root, "atr_period", 20);
+        adxPeriod = Integer(root, "adx_period", 14);
+        universeLookbackDays = Integer(root, "universe_lookback_days", 30);
+        adxThreshold = Decimal(root, "adx_threshold", 22m);
+        efficiencyThreshold = Decimal(root, "efficiency_threshold", 0.18m);
+        continuationAdxThreshold = Decimal(root, "continuation_adx_threshold", 22m);
+        continuationEfficiencyThreshold = Decimal(root, "continuation_efficiency_threshold", 0.40m);
+        continuationMomentumAtr = Decimal(root, "continuation_momentum_atr", 0.25m);
+        breakoutLookback = Integer(root, "breakout_lookback", 20);
+        triggerVolumeRatio = Decimal(root, "trigger_volume_ratio", 1.05m);
+        maxExtensionAtr = Decimal(root, "max_extension_atr", 2.75m);
+        regimeAtrFloorRatio = Decimal(root, "regime_atr_floor_ratio", 0.50m);
+        betaMin = Decimal(root, "beta_min", 0.60m);
+        betaMax = Decimal(root, "beta_max", 2.20m);
+        maxAtrPercent = Decimal(root, "max_atr_pct", 4.8m);
+        minimumNetR = Decimal(root, "min_net_r_multiple", 1m);
+        cooldownBars = Integer(root, "cooldown_bars", 2);
+        dailyLossHaltHours = Integer(root, "daily_loss_halt_hours", 24);
+        minimumQuoteVolume = Decimal(root, "min_quote_volume", 5_000_000m);
+        slippageBps = Decimal(root, "slippage_bps", 5m);
+        var directions = root.TryGetProperty("allowed_directions", out var directionValues)
+            ? directionValues.EnumerateArray().Select(x => x.GetString()).ToHashSet(StringComparer.Ordinal)
+            : [];
+        allowLong = directions.Contains("LONG");
+        allowShort = directions.Contains("SHORT") && marketType == MarketType.Perpetual;
+        selectedPairs.Clear();
+        if (root.TryGetProperty("selected_instruments", out var instruments))
+            foreach (var item in instruments.EnumerateArray())
+                if (item.GetString() is { Length: > 0 } pair)
+                    selectedPairs.Add(TradingPairNormalizer.ToExplicitPair(pair, quoteAsset));
+        universeSize = Math.Clamp(universeSize, 1, Math.Max(1, selectedPairs.Count));
+        previewSymbol = selectedPairs.FirstOrDefault() ?? string.Empty;
+        ClearScenario();
+        denylistText = root.TryGetProperty("excluded_instruments", out var excludedValues)
+            ? string.Join(", ", excludedValues.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)))
+            : string.Empty;
+        message = $"{strategy.Name} v{strategy.LatestVersion.VersionNumber} temel alındı. Kaydetme işlemi eski sürümü değiştirmeden yeni sürüm oluşturur.";
+        succeeded = true;
+        if (guidedMode) { highestWizardStep = 2; NavigateWizard(2, clearMessage: false); }
+    }
+
+    private void CancelEdit()
+    {
+        editingDefinitionId = null;
+        if (guidedMode) ShowSavedStrategies();
+        message = "Düzenlemeden çıkıldı; kayıtlı strateji değiştirilmedi.";
+        succeeded = true;
+    }
+
+    private static string? Text(System.Text.Json.JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String ? value.GetString() : null;
+    private bool IsCoinLimitBlocking(InstrumentCatalogItem instrument) =>
+        selectedPairs.Count >= maxUniverseSize &&
+        !selectedPairs.Contains($"{instrument.BaseAsset}/{instrument.QuoteAsset}", StringComparer.OrdinalIgnoreCase);
+    private string? SelectedQuoteAsset => selectedPairs
+        .Select(item => TradingPairNormalizer.TrySplit(item, out _, out var quote) ? quote : null)
+        .FirstOrDefault(item => item is not null);
+    private string InstrumentChoiceLabel(InstrumentCatalogItem instrument) => instrument.Status switch
+    {
+        InstrumentStatus.Suspended => "Borsa işlemleri geçici olarak durdurdu",
+        InstrumentStatus.Delisted => "Borsa bu pariteyi listeden kaldırdı",
+        _ when IsCoinLimitBlocking(instrument) => "Plan kotası dolu",
+        _ => "Minimum emir"
+    };
+    private static string GoalLabel(StrategyGoal goal) => goal switch
+    {
+        StrategyGoal.ProtectCapital => "Daha düşük riskle başla",
+        StrategyGoal.FollowTrend => "Genel eğilimi takip et",
+        StrategyGoal.SeekOpportunity => "Daha fazla fırsat ara",
+        _ => goal.ToString()
+    };
+    private static string GoalDescription(StrategyGoal goal) => goal switch
+    {
+        StrategyGoal.ProtectCapital => "Daha düşük risk ve sıkı kayıp sınırları",
+        StrategyGoal.FollowTrend => "Dengeli riskle orta vadeli hareketler",
+        StrategyGoal.SeekOpportunity => "Daha sık değerlendirme ve yakın takip",
+        _ => string.Empty
+    };
+    private static string GoalIcon(StrategyGoal goal) => goal switch
+    {
+        StrategyGoal.ProtectCapital => "◉",
+        StrategyGoal.FollowTrend => "↗",
+        StrategyGoal.SeekOpportunity => "✦",
+        _ => "•"
+    };
+    private static decimal Decimal(System.Text.Json.JsonElement root, string name, decimal fallback) =>
+        root.TryGetProperty(name, out var value) && value.TryGetDecimal(out var result) ? result : fallback;
+    private static int Integer(System.Text.Json.JsonElement root, string name, int fallback) =>
+        root.TryGetProperty(name, out var value) && value.TryGetInt32(out var result) ? result : fallback;
+    private static bool Boolean(System.Text.Json.JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.True;
+    private static string Number(decimal value) => value.ToString("0.########", TrCulture);
+
+    private IReadOnlyList<string> ParseDenylist(string normalizedQuote)
+    {
+        var values = denylistText.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(value => value.Contains('/') || value.Contains('-') || value.Contains('_') ? TradingPairNormalizer.Normalize(value) : $"{TradingPairNormalizer.Normalize(value)}/{normalizedQuote}")
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        foreach (var value in values)
+            if (!selectedPairs.Contains(value, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"{value} denylist'e eklenebilmesi için önce seçili işlem çiftleri içinde olmalıdır.");
+        return values;
+    }
+
+    private async Task CreatePaperAsync(BacktestSummary run)
+    {
+        if (execution is null) return;
+        saving = true; message = null;
+        try
+        {
+            await Operations.CreateDeploymentAsync(new(execution.WorkspaceId, execution.UserId, $"Paper {DateTime.Now:dd'/'MM'/'yyyy HH:mm}", run.StrategyVersionId, run.Id, DeploymentMode.Paper));
+            deployments = await Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+            succeeded = true; message = "Paper deployment kabul kapılarıyla birlikte hazırlandı.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Paper deployment oluşturulamadı. WorkspaceId={WorkspaceId} BacktestRunId={BacktestRunId}", execution.WorkspaceId, run.Id);
+            succeeded = false;
+            message = "Paper çalışma oluşturulamadı. Emir gönderilmedi; lütfen yeniden deneyin.";
+        }
+        finally { saving = false; }
+    }
+
+    private async Task EmergencyStopAsync()
+    {
+        if (execution is null) return;
+        saving = true; message = null;
+        try { var count = await Operations.EmergencyStopAsync(execution.WorkspaceId, execution.UserId, "Strateji Stüdyosu acil durdurma"); deployments = await Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId); succeeded = true; message = $"{count} deployment durduruldu."; }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException or UnauthorizedAccessException or InvalidDataException) { succeeded = false; message = ex.Message; }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Workspace acil durdurma tamamlanamadı. WorkspaceId={WorkspaceId}", execution.WorkspaceId);
+            succeeded = false;
+            message = "Acil durdurma sonucu doğrulanamadı. Sistem Sağlığı ekranından deployment durumlarını hemen kontrol edin.";
+        }
+        finally { saving = false; emergencyStopArmed = false; }
+    }
+
+    private static string BacktestStateLabel(BacktestState state) => state switch { BacktestState.Queued => "Kuyrukta", BacktestState.Running => "Çalışıyor", BacktestState.Succeeded => "Tamamlandı", BacktestState.Failed => "Başarısız", BacktestState.Cancelled => "İptal", _ => state.ToString() };
+
+    private static string ShortHash(string? hash) => string.IsNullOrWhiteSpace(hash) ? "—" : hash[..Math.Min(8, hash.Length)];
+    private IEnumerable<List<BacktestSummary>> CompletedComparisonGroups => backtests
+        .Where(x => x.ComparisonGroupId is not null && x.State == BacktestState.Succeeded)
+        .GroupBy(x => x.ComparisonGroupId)
+        .Where(x => x.Count() >= 2)
+        .OrderByDescending(x => x.Max(item => item.CompletedAt))
+        .Take(3)
+        .Select(x => x.OrderBy(item => item.StrategyVersionId).ToList());
+    private string VersionLabel(Guid versionId)
+    {
+        var version = strategyVersions.FirstOrDefault(x => x.VersionId == versionId);
+        return version is null ? $"Sürüm {ShortHash(versionId.ToString("N"))}" : $"{version.StrategyName} · v{version.VersionNumber}";
+    }
+    private IReadOnlyList<StrategyParameterDifference> ComparisonDifferences(IReadOnlyList<BacktestSummary> group)
+    {
+        var snapshots = group.Select(run => strategyVersions.FirstOrDefault(version => version.VersionId == run.StrategyVersionId))
+            .Where(version => version is not null)
+            .Select(version => new StrategyConfigSnapshot(
+                $"{version!.StrategyName} · v{version.VersionNumber}",
+                version.CanonicalConfigJson))
+            .ToArray();
+        return snapshots.Length == group.Count && snapshots.Length is 2 or 3
+            ? StrategyConfigDiff.Compare(snapshots)
+            : [];
+    }
+    private static string MetricText(BacktestSummary run, string key)
+    {
+        if (string.IsNullOrWhiteSpace(run.MetricsJson)) return "—";
+        using var document = System.Text.Json.JsonDocument.Parse(run.MetricsJson);
+        if (!document.RootElement.TryGetProperty(key, out var value)) return "—";
+        return value.ValueKind == System.Text.Json.JsonValueKind.Number
+            ? value.TryGetDecimal(out var number) ? number.ToString("0.####", System.Globalization.CultureInfo.GetCultureInfo("tr-TR")) : value.GetRawText()
+            : value.ToString();
+    }
+    private bool Accepted => RootBool("accepted_for_robustness_suite");
+    private System.Text.Json.JsonElement? GetRoot(string key) => comparison?.Data?.TryGetValue(key, out var value) == true ? value : null;
+    private bool RootBool(string key) => GetRoot(key)?.ValueKind == System.Text.Json.JsonValueKind.True;
+    private decimal Metric(string profile, string key) { var profiles = GetRoot("profiles"); if (profiles is null || !profiles.Value.TryGetProperty(profile, out var p) || !p.TryGetProperty(key, out var v)) return 0; return v.TryGetDecimal(out var d) ? d : (decimal)v.GetDouble(); }
+    private string ProfileSettlement(string profile)
+    {
+        var profiles = GetRoot("profiles");
+        if (profiles is null ||
+            !profiles.Value.TryGetProperty(profile, out var profileData) ||
+            !profileData.TryGetProperty("config", out var config) ||
+            !config.TryGetProperty("settlement_asset", out var asset) ||
+            asset.ValueKind != System.Text.Json.JsonValueKind.String)
+            return "—";
+        return Formatters.Asset(asset.GetString());
+    }
 }

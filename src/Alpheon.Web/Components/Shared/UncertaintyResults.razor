@@ -1,0 +1,56 @@
+@using System.Globalization
+@using System.Text.Json
+@inject IJSRuntime JS
+<section class="uncertainty-result" data-testid="uncertainty-results" aria-label="Belirsizlik sonuçları">
+    <div class="surface-head"><div><h3>@(Report.Evidence.Source == "EquityMTM" ? "Equity değerlemesinden senaryolar" : "Kapanmış pozisyon netinden senaryolar")</h3><p>@Report.Evidence.ClosedPositions kapanmış pozisyon · @Report.Evidence.Observations.Count gözlem · @Report.Evidence.Asset</p></div><div class="workspace-actions"><a class="button button--ghost" href="@export" download="alpheon-belirsizlik.json">Senaryo JSON indir</a><button class="button button--ghost" @onclick="Print">Yazdır / PDF</button></div></div>
+    <p class="uncertainty-caution">Bunlar geçmiş kayıtları yeniden sıralayan senaryolardır. P5–P95 bandı geleceğin tahmini veya %90 güven aralığı değildir. Strateji yeniden çalıştırılmaz; pozisyon boyutları ve sabit para adımları korunur.</p>
+    @if (Report.Evidence.Source == "ClosedPositionNet") { <p class="uncertainty-caution">Equity kanıtı bulunmuyor. Yalnız kapanmış pozisyon neti kullanılır; açık pozisyon değerlemesi ve işlem içindeki gerileme bu hesapta yoktur.</p> }
+    @if (Report.InsufficientReason is { } reason) { <div class="empty-state" data-testid="uncertainty-insufficient"><strong>Örneklem yetersiz</strong>@reason</div> }
+    else if (Report.Baseline is { } baseline && Report.Stressed is { } stress)
+    {
+        <div class="uncertainty-metrics"><article><span>Getiri · P5 / P50 / P95</span><strong data-testid="uncertainty-return">%@N(baseline.Return.P5) / %@N(baseline.Return.P50) / %@N(baseline.Return.P95)</strong><small>Başlangıç sermayesine göre</small></article><article><span>Maksimum gerileme · P95</span><strong>%@N(baseline.Drawdown.P95)</strong><small>P50: %@N(baseline.Drawdown.P50)</small></article><article><span>Zararla biten senaryolar</span><strong>%@N(baseline.LossSharePercent)</strong><small>Örneklenen senaryo payı</small></article><article><span>Gerileme ≥ %@Report.Request.DrawdownLimitPercent</span><strong>%@N(baseline.DrawdownLimitSharePercent)</strong><small>Örneklenen senaryo payı</small></article></div>
+        <h4>Sermaye senaryo bandı · @Report.Evidence.Asset</h4>
+        <svg class="uncertainty-chart" viewBox="0 0 700 235" role="img" aria-label="Sermaye P5 P50 P95 senaryo bandı">
+            <line x1="65" y1="190" x2="680" y2="190" stroke="#d7d9cd" />
+            <polygon points="@BandPolygon(baseline.Band)" fill="#dbe8dc" />
+            <polyline points="@MedianPoints(baseline.Band)" fill="none" stroke="#295a46" stroke-width="2.5" />
+            <polyline points="@MedianPoints(stress.Band)" fill="none" stroke="#b8863a" stroke-width="2" stroke-dasharray="5 4" />
+            <text x="0" y="30">@N(chartMax)</text><text x="0" y="190">@N(chartMin)</text>
+            <text x="65" y="215">0</text><text x="535" y="215">@Report.Evidence.Observations.Count gözlem</text>
+        </svg>
+        <p class="uncertainty-legend"><span>Yeşil alan P5–P95 · yeşil çizgi P50</span><span>Kesikli amber çizgi: ek maliyetli P50</span></p>
+        <div class="uncertainty-histograms">@foreach (var drawdown in new[] { false, true })
+        {
+            var bins = Histogram(baseline.Outcomes.Select(x => drawdown ? x.MaxDrawdownPercent : x.ReturnPercent).ToArray());
+            <article><h4>@(drawdown ? "Maksimum gerileme dağılımı" : "Son getiri dağılımı")</h4><svg viewBox="0 0 330 140" role="img" aria-label="@(drawdown ? "Gerileme histogramı" : "Getiri histogramı")">@for (var i = 0; i < bins.Length; i++) { var bin = bins[i]; var height = 90d * bin.Count / Math.Max(1, bins.Max(x => x.Count)); <rect x="@(15 + i * 15)" y="@Invariant(105 - height)" width="12" height="@Invariant(height)" fill="@(drawdown ? "#b8863a" : "#295a46")"><title>%@N(bin.From) – %@N(bin.To): @bin.Count senaryo</title></rect> }<text x="15" y="130">%@N(bins[0].From)</text><text x="250" y="130">%@N(bins[^1].To)</text></svg><p>20 dilim · toplam @baseline.Outcomes.Count senaryo. Çubuk üzerinde sayı ve aralık görünür.</p></article>
+        }</div>
+        <h4>Ek maliyet etkisi · @Report.Request.ExtraCostPerPosition @Report.Evidence.Asset / kapanan pozisyon</h4>
+        <div class="uncertainty-scroll" tabindex="0" role="region" aria-label="Temel ve ek maliyetli senaryo karşılaştırması"><table><thead><tr><th>Senaryo</th><th>Getiri P5</th><th>Getiri P50</th><th>Getiri P95</th><th>Gerileme P95</th><th>Zarar payı</th><th>Eşik aşımı</th></tr></thead><tbody>@foreach (var item in new[] { (Name: "Kayıtlı net", Data: baseline), (Name: "Ek maliyetli", Data: stress) }) { <tr><th>@item.Name</th><td>%@N(item.Data.Return.P5)</td><td>%@N(item.Data.Return.P50)</td><td>%@N(item.Data.Return.P95)</td><td>%@N(item.Data.Drawdown.P95)</td><td>%@N(item.Data.LossSharePercent)</td><td>%@N(item.Data.DrawdownLimitSharePercent)</td></tr> }</tbody></table></div>
+        <p class="uncertainty-note">İki hesap aynı örneklenmiş blokları kullanır. Maliyet her örneklenen kapanışa eklenir. Sermaye sıfıra inerse senaryo sıfırda durur. Gerileme başlangıç sermayesi dahil önceki zirveden ölçülür.</p>
+    }
+    <details class="uncertainty-provenance"><summary>Yöntem ve veri kanıtı</summary><p>@Report.Method · @Report.Request.Scenarios senaryo · blok @Report.Request.BlockLength gözlem · seed @Report.Request.Seed</p><p>@Report.Evidence.PeriodStart.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") – @Report.Evidence.PeriodEnd.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") UTC · gözlem birimi: @(Report.Evidence.Source == "EquityMTM" ? "kayıtlı equity adımı" : "kapanmış pozisyon")</p><p>Son gözlem: @(Report.Evidence.Observations.LastOrDefault()?.At.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") ?? "Yok") UTC. Bandın yatay ekseni yeniden örneklenen gözlem sırasıdır; takvim tahmini değildir.</p><p>Config: <code>@Report.Evidence.ConfigHash</code><br />Veri: <code>@Report.Evidence.DataHash</code><br />İşlem: <code>@Report.Evidence.TradeHash</code><br />Equity: <code>@(Report.Evidence.EquityHash ?? "Bu koşuda bulunmuyor")</code></p><p>Bloklar sabit uzunlukla dairesel seçilir; yüzdelikler doğrusal interpolasyonla hesaplanır. Seri bağımlılığı, dönem seçimi ve nadir piyasa olayları sonuçları etkiler; geçmişte olmayan şoklar bu yöntemle üretilemez.</p></details>
+</section>
+@code {
+    [Parameter, EditorRequired] public UncertaintyReport Report { get; set; } = null!;
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+    private string export = ""; private double chartMin, chartMax;
+    protected override void OnParametersSet()
+    {
+        export = "data:application/json;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(Report)));
+        var bands = (Report.Baseline?.Band ?? []).Concat(Report.Stressed?.Band ?? []).ToArray();
+        chartMin = bands.Length == 0 ? 0 : bands.Min(x => x.P5); chartMax = bands.Length == 0 ? 1 : bands.Max(x => x.P95);
+        if (chartMin == chartMax) chartMax = chartMin + 1;
+    }
+    private Task Print() => JS.InvokeVoidAsync("alpheonPrintUncertainty").AsTask();
+    private static string N(double x) => x.ToString("N2", Tr);
+    private static string Invariant(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);
+    private string Point(ScenarioBand x, double y) => Invariant(65 + 615d * x.Observation / Report.Evidence.Observations.Count) + "," + Invariant(190 - 160 * (y - chartMin) / (chartMax - chartMin));
+    private string BandPolygon(IReadOnlyList<ScenarioBand> band) => string.Join(" ", band.Select(x => Point(x, x.P95)).Concat(band.Reverse().Select(x => Point(x, x.P5))));
+    private string MedianPoints(IReadOnlyList<ScenarioBand> band) => string.Join(" ", band.Select(x => Point(x, x.P50)));
+    private static (double From, double To, int Count)[] Histogram(double[] values)
+    {
+        var min = values.Min(); var max = values.Max(); var width = max == min ? 1 : (max - min) / 20;
+        var counts = new int[20]; foreach (var v in values) counts[Math.Min(19, (int)((v - min) / width))]++;
+        return Enumerable.Range(0, 20).Select(i => (min + i * width, min + (i + 1) * width, counts[i])).ToArray();
+    }
+}

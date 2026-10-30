@@ -1,0 +1,340 @@
+@page "/uygulama/borsa-baglantilari"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@inject IExchangeConnectionService Connections
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject IStrategyOperationsService Operations
+@inject ITestnetExecutionService TestnetExecution
+@inject ITestnetReconciliationService Reconciliation
+@inject ITestnetAccountCheckpointService AccountCheckpoints
+@inject IEntitlementService Entitlements
+
+<PageTitle>Alpheon — Borsa bağlantıları</PageTitle>
+<div class="workspace-head"><div><h1>Borsa bağlantıları</h1><p>Binance test hesabını buradan bağlarsın. Anahtarın bağlanmadan önce doğrulanır ve şifrelenerek saklanır.</p></div><span class="badge badge--good">Gerçek emirler kapalı</span></div>
+<div class="next-step"><div><h2>İlk deneme için borsa bağlantısı gerekmiyor.</h2><p>Sanal parayla başlayabilirsin. Bu sayfa, daha sonra Binance’in test hesabını bağlamak içindir. Testnet, gerçek para kullanılmayan ayrı borsa ortamıdır.</p></div><a class="button button--ghost" href="/uygulama/strateji">Sanal strateji hazırla</a></div>
+@if (message is not null) { <div class="connection-feedback page-feedback" data-success="@(success ? "true" : "false")" role="status">@message</div> }
+
+@if (!loaded)
+{
+    <section class="surface order-history" aria-busy="@busy" aria-labelledby="connection-load-title">
+        <h2 id="connection-load-title">@(busy ? "Bağlantılar yükleniyor…" : "Bağlantılar yüklenemedi")</h2>
+        @if (busy) { <p role="status">Çalışma alanınızın bağlantı bilgileri kontrol ediliyor.</p> }
+        else
+        {
+            <p role="alert">Bağlantı bilgileri alınamadı. Bu durum kayıtlı hesabınız olmadığı anlamına gelmez. Yeniden yükleyin; sorun sürerse erişim yetkinizi kontrol edin veya destek alın.</p>
+            <button class="history-button" type="button" @onclick="LoadPageAsync">Yeniden yükle</button>
+        }
+    </section>
+}
+else
+{
+<div class="exchange-layout">
+    <article class="surface"><div class="surface-head"><div><h2>Bağlı hesaplar</h2><p>Çalışma alanınıza özel</p></div><span class="badge">@connections.Count</span></div><div class="connection-list">
+            @foreach (var connection in connections) { <div><div class="connection-title"><strong>@connection.AccountLabel</strong><span data-healthy="@(connection.HealthState == ExchangeHealthState.Healthy ? "true" : "false")">@HealthLabel(connection.HealthState)</span></div><p>@connection.Provider · @TradingPresentation.Market(connection.MarketType) · @TradingPresentation.Environment(connection.Environment)</p><small>Son doğrulama: @FormatDate(connection.LastValidatedAt)</small><div class="connection-actions"><button type="button" @onclick="() => ValidateAsync(connection.Id)" disabled="@busy">Tekrar doğrula</button><button type="button" class="danger" @onclick="() => RevokeAsync(connection.Id)" disabled="@busy">Bağlantıyı kaldır</button></div></div> }
+            @if (connections.Count == 0) { <p class="empty-copy">Henüz bağlı bir test hesabı yok. Aşağıdan ekleyebilirsin.</p> }
+        </div></article>
+    <details class="progressive-panel connect-setup"><summary>Yeni bir Binance test hesabı bağla</summary><div class="progressive-panel__body">
+    <article class="connect-card">
+        <div class="surface-head"><div><h2>Binance test hesabını bağla</h2><p>Yalnız test ortamı kimlik bilgilerini kullanın.</p></div></div>
+        @if (!hasTestnetAccess)
+        {
+            <div class="security-callout" role="status">
+                <strong>Testnet bağlantısı için Profesyonel (Pro) plan gerekir.</strong>
+                <span>Bu çalışma alanının planında Binance test hesabı bağlantısı yok. Anahtar girmeden önce Abonelik ekranından planını kontrol et.</span>
+                <a href="/uygulama/abonelik">Abonelik ve planları görüntüle →</a>
+            </div>
+        }
+        else
+        {
+        <div class="security-callout"><strong>Canlı Binance anahtarınızı buraya girmeyin.</strong><span>Yalnızca Binance’in Spot veya Vadeli (USDⓈ-M Futures) test hesabı anahtarları kabul edilir.</span></div>
+        <div class="security-callout security-callout--two-factor"><strong>Hesapta iki aşamalı doğrulama zorunludur.</strong><span>İki aşamalı doğrulama açık değilse test hesabı bağlanamaz. <a href="/Account/Manage/TwoFactorAuthentication">İki aşamalı doğrulamayı aç →</a></span></div>
+        <div class="connection-form">
+            <label><span>Hesap adı</span><input @bind="accountLabel" maxlength="96" placeholder="Örn. Strateji test hesabım" /></label>
+            <label><span>Testnet piyasası</span><select @bind="marketType"><option value="Spot">Spot Testnet</option><option value="Perpetual">USDⓈ-M Futures Testnet</option></select></label>
+            <label class="wide"><span>Testnet API anahtarı</span><input @bind="apiKey" type="password" autocomplete="new-password" spellcheck="false" /></label>
+            <label class="wide"><span>Testnet gizli anahtarı</span><input @bind="apiSecret" type="password" autocomplete="new-password" spellcheck="false" /></label>
+        </div>
+        <p class="form-note">Anahtarların şifrelenerek saklanır. Burada yalnız Binance test hesabı anahtarlarını kullan. Vadeli test hesabı, işlemlerin doğru kapatılabilmesi için Tek Yönlü Mod kullanmalıdır.</p>
+        <button class="button connect-button" type="button" @onclick="ConnectAsync" disabled="@busy">@(busy ? "Test hesabı doğrulanıyor…" : "Testnet hesabını doğrula ve bağla")</button>
+        }
+    </article>
+    </div></details>
+</div>
+
+<h2 class="exchange-section-title">İleri adımlar <span>Sanal denemen hazır olduğunda</span></h2>
+
+<details class="progressive-panel" open="@(testnetSummaries.Count > 0)"><summary>Sanal denemeden borsa test hesabına geçiş</summary><div class="progressive-panel__body">
+<section class="surface testnet-promotion" aria-labelledby="testnet-promotion-title">
+    <div class="surface-head"><div><p class="eyebrow">Sanal deneme → test hesabı</p><h2 id="testnet-promotion-title">Koşulları karşılayan sanal denemeyi test hesabına taşı.</h2><p>Alpheon önce test hesabının başlangıç bakiyesini kontrol eder; ardından sanal denemedeki işlemleri test hesabında da açar ve aradaki farkları kaydeder.</p></div></div>
+    @if (eligiblePaper.Count == 0)
+    {
+        <div class="promotion-empty"><strong>Sanal denemen henüz test hesabına geçiş koşullarını karşılamıyor.</strong><span>Aynı strateji sürümü en az 90 gün kesintisiz çalışmalı, en az 30 işlemi kapatmalı ve sanal deneme çalışmaya devam etmelidir.</span><a href="/uygulama/baslangic">Sanal denemeleri görüntüle →</a></div>
+    }
+    else if (healthyConnections.Count == 0)
+    {
+        <div class="promotion-empty"><strong>Önce sorunsuz çalışan bir test hesabı bağla.</strong><span>Seçtiğin piyasaya ait Binance test hesabı anahtarını kullan; gerçek hesap anahtarı kabul edilmez.</span></div>
+    }
+    else
+    {
+        <div class="promotion-form">
+            <label><span>Kaynak sanal deneme</span><select @bind="selectedPaperId">@foreach (var paper in eligiblePaper) { <option value="@paper.Id">@paper.Name · @paper.ClosedTradeCount kapanış · @paper.SettlementAsset</option> }</select></label>
+            <label><span>Test hesabı</span><select @bind="selectedConnectionId">@foreach (var connection in healthyConnections) { <option value="@connection.Id">@connection.AccountLabel · @TradingPresentation.Market(connection.MarketType)</option> }</select></label>
+            <button class="button" type="button" @onclick="PromoteAsync" disabled="@busy">@(busy ? "Test hesabı hazırlanıyor…" : "Test hesabında başlat")</button>
+        </div>
+        <p class="form-note">Başlatmadan önce strateji, coinler, para birimi, piyasa türü, 90 günlük süre, 30 kapanmış işlem ve bağlantı izni yeniden kontrol edilir.</p>
+    }
+
+    @if (testnetSummaries.Count > 0)
+    {
+        <div class="testnet-status-list">
+            @foreach (var item in testnetSummaries)
+            {
+                <article>
+                    <div><strong>@DeploymentName(item.DeploymentId)</strong><span>@TradingPresentation.Deployment(item.DeploymentState)</span></div>
+                    <dl><div><dt>Planlanan emir</dt><dd>@item.TotalIntents</dd></div><div><dt>Gerçekleşen</dt><dd>@item.FilledIntents</dd></div><div><dt>Bekleyen</dt><dd>@item.PendingIntents</dd></div><div><dt>Toplam fark</dt><dd>@item.DifferenceCount</dd></div><div><dt>Hesap bakiyesi</dt><dd>@AccountState(item.AccountCheckpointState)</dd></div><div><dt>Bakiye farkı</dt><dd>@item.AccountDifferenceCount</dd></div><div><dt>Gerçekleşme/komisyon farkı</dt><dd>@item.EvidenceDifferenceCount</dd></div><div><dt>En yüksek fiyat kayması</dt><dd>@item.MaximumSlippageBps.ToString("0.##") bps</dd></div><div><dt>Son karşılaştırma</dt><dd>@FormatDate(item.LastReconciledAt)</dd></div><div><dt>Farksız çalışma başlangıcı</dt><dd>@FormatDate(item.CleanEvidenceStartedAt)</dd></div></dl>
+                    <div class="status-actions"><button class="history-button" type="button" disabled="@busy" @onclick="() => LoadOrdersAsync(item.DeploymentId, 1)">Emir geçmişini incele</button>@if (item.DeploymentState == DeploymentState.Starting) { <button class="history-button" type="button" disabled="@busy" @onclick="() => CaptureBaselineAsync(item.DeploymentId)">Başlangıç bakiyesini doğrula</button> }@if (item.DeploymentState == DeploymentState.Paused) { @if (item.AccountCheckpointState is TestnetAccountCheckpointState.DifferencesFound or TestnetAccountCheckpointState.Failed) { <button class="history-button" type="button" disabled="@busy" @onclick="() => RecheckAccountAsync(item.DeploymentId)">Bakiyeyi yeniden doğrula</button> }<button class="history-button" type="button" disabled="@busy" @onclick="() => ResumeAsync(item.DeploymentId)">Güvenli devam kontrolü</button> }</div>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+</div></details>
+<details class="progressive-panel"><summary>Gerçek emirler neden kapalı?</summary><div class="progressive-panel__body"><article class="surface live-gate"><h2>Gerçek emir gönderimi şu an kapalı.</h2><p>Açılabilmesi için şu koşulların hepsi gerekir:</p><ul><li>Kontrolleri geçen bir geçmiş test</li><li>En az 90 gün sanal deneme ve 30 kapanmış işlem</li><li>Borsa test hesabında en az 14 gün farksız çalışma</li><li>Hukuk ve operasyon onayı</li><li>Ayrı bir gerçek hesap anahtarı ve senin son onayın</li></ul></article></div></details>
+@if (orderHistory is not null)
+{
+    <section class="surface order-history" aria-labelledby="order-history-title" aria-busy="@busy">
+        <h2 id="order-history-title">@DeploymentName(historyDeploymentId) — Emir geçmişi</h2>
+        <p>Yalnızca test hesabı kayıtlarıdır. Miktarlar işlem yapılan coin adedidir; ortalama fiyat @historySettlement cinsindedir. “Bilinmiyor” sıfır gerçekleşme anlamına gelmez.</p>
+        <p>Bir uyumsuzluk varsa borsadaki emir geçmişini ve bakiyeyi karşılaştır. Sonucu doğrulamadan aynı işlemi yeniden oluşturma.</p>
+        @if (orderHistory.Items.Count == 0) { <p role="status">Bu sayfada emir kaydı yok.</p> }
+        <div class="order-cards">
+            @foreach (var order in orderHistory.Items)
+            {
+                <article @key="order.Id">
+                    <h3>@order.Symbol · @(order.Side == "BUY" ? "Alış" : "Satış")</h3>
+                    <strong>@TestnetOrderPresentation.State(order.State)</strong>
+                    <dl>
+                        <div><dt>İşlem</dt><dd>@OrderAction(order.Action)</dd></div>
+                        <div><dt>İstenen miktar</dt><dd>@order.RequestedQuantity.ToString("0.########")</dd></div>
+                        <div><dt>Gerçekleşen miktar</dt><dd>@(order.ExecutedQuantity?.ToString("0.########") ?? "Bilinmiyor")</dd></div>
+                        <div><dt>Ortalama fiyat</dt><dd>@(order.AveragePrice?.ToString("0.########") ?? "Bilinmiyor") @order.SettlementAsset</dd></div>
+                        <div><dt>Gerçekleşme ve komisyon bilgisi</dt><dd>@(order.FillEvidenceVerified ? "Doğrulandı" : "Eksik")</dd></div>
+                        @if (order.FillEvidenceVerified) { <div><dt>Komisyon</dt><dd>@CommissionSummary(order.CommissionSummaryJson)</dd></div> }
+                        <div><dt>Kayıt zamanı</dt><dd>@FormatDate(order.CreatedAt)</dd></div>
+                        @if (order.NextAttemptAt is not null) { <div><dt>Sonraki sorgulama</dt><dd>@FormatDate(order.NextAttemptAt)</dd></div> }
+                    </dl>
+                    @if (order.ErrorCode is not null) { <p>@TestnetOrderPresentation.Explanation(order.ErrorCode)</p> }
+                    @if (order.State is TestnetOrderState.ReconciliationRequired or TestnetOrderState.Rejected)
+                    {
+                        <button class="history-button" type="button" disabled="@busy" @onclick="() => RecheckAsync(order.Id)">Borsadan yeniden doğrula</button>
+                    }
+                    @if (CanCloseResidual(order))
+                    {
+                        @if (pendingResidualCloseId == order.Id)
+                        {
+                            <div class="recovery-confirm" role="alert">
+                                <strong>Bu işlem test hesabında yeni bir piyasa emri oluşturur.</strong>
+                                <p>Emrin gerçekleşmeyen kısmından kalan açık miktar kapatılacak. Gerçek hesaba emir gönderilmez; sonuç kesinleşene kadar deneme duraklatılır.</p>
+                                <div><button @ref="residualConfirmButton" class="history-button" type="button" disabled="@busy" @onclick="() => QueueResidualCloseAsync(order.Id)">Kapatma emrini onayla</button><button class="history-button" type="button" disabled="@busy" @onclick="CancelResidualClose">Vazgeç</button></div>
+                            </div>
+                        }
+                        else if (residualReturnFocusId == order.Id)
+                        {
+                            <button @ref="residualArmButton" class="history-button" type="button" disabled="@busy" @onclick="() => ArmResidualClose(order.Id)">Kalan miktarı kapat</button>
+                        }
+                        else
+                        {
+                            <button class="history-button" type="button" disabled="@busy" @onclick="() => ArmResidualClose(order.Id)">Kalan miktarı kapat</button>
+                        }
+                    }
+                </article>
+            }
+        </div>
+        <nav class="history-pagination" aria-label="Emir geçmişi sayfaları">
+            <button class="history-button" type="button" disabled="@(busy || orderHistory.Page <= 1)" @onclick="() => LoadOrdersAsync(historyDeploymentId, orderHistory.Page - 1)">Geri</button>
+            <span role="status">Sayfa @orderHistory.Page · @orderHistory.TotalCount kayıt</span>
+            <button class="history-button" type="button" disabled="@(busy || orderHistory.Page * orderHistory.PageSize >= orderHistory.TotalCount)" @onclick="() => LoadOrdersAsync(historyDeploymentId, orderHistory.Page + 1)">İleri</button>
+        </nav>
+    </section>
+}
+
+}
+
+@code {
+    private bool loaded;
+    private TestnetOrderHistoryPage? orderHistory;
+    private Guid historyDeploymentId;
+    private string historySettlement => deployments.FirstOrDefault(x => x.Id == historyDeploymentId)?.SettlementAsset ?? "seçilen para birimi";
+    private Task LoadOrdersAsync(Guid deploymentId, int page) => RunAsync(async () =>
+    {
+        var result = await TestnetExecution.OrdersAsync(execution!.WorkspaceId, execution.UserId, deploymentId, page);
+        historyDeploymentId = deploymentId;
+        orderHistory = result;
+    });
+    private WorkspaceExecutionContext? execution;
+    private IReadOnlyList<ExchangeConnectionSummary> connections = [];
+    private IReadOnlyList<DeploymentSummary> deployments = [];
+    private IReadOnlyList<TestnetExecutionSummary> testnetSummaries = [];
+    private string accountLabel = "Testnet hesabım", apiKey = string.Empty, apiSecret = string.Empty;
+    private MarketType marketType = MarketType.Spot;
+    private bool busy, success, hasTestnetAccess;
+    private string? message;
+    private Guid? pendingResidualCloseId;
+    private Guid? residualReturnFocusId;
+    private bool residualFocusPending;
+    private ElementReference residualArmButton;
+    private ElementReference residualConfirmButton;
+    private Guid selectedPaperId, selectedConnectionId;
+    private IReadOnlyList<DeploymentSummary> eligiblePaper => deployments.Where(x => x.Mode == DeploymentMode.Paper && x.State == DeploymentState.Running && TestnetPromotionPolicy.HasMinimumPaperEvidence(x.StartedAt, x.ClosedTradeCount, DateTimeOffset.UtcNow) && x.BacktestRunId is not null).ToList();
+    private IReadOnlyList<ExchangeConnectionSummary> healthyConnections => connections.Where(x => x.HealthState == ExchangeHealthState.Healthy).ToList();
+
+    protected override Task OnInitializedAsync() => LoadPageAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!residualFocusPending)
+            return;
+
+        residualFocusPending = false;
+        await (pendingResidualCloseId is null ? residualArmButton : residualConfirmButton).FocusAsync();
+    }
+
+    private Task LoadPageAsync() => RunAsync(async () =>
+    {
+        execution = await WorkspaceContext.RequireAsync();
+        hasTestnetAccess = await Entitlements.HasFeatureAsync(execution.WorkspaceId, PlanFeature.ExchangeTestnet);
+        await ReloadAsync();
+        loaded = true;
+    });
+    private async Task ConnectAsync() => await RunAsync(async () =>
+    {
+        try
+        {
+            await Connections.ConnectTestnetAsync(new(execution!.WorkspaceId, execution.UserId, "BINANCE", accountLabel, marketType, apiKey, apiSecret));
+        }
+        finally
+        {
+            apiKey = apiSecret = string.Empty;
+        }
+        await ReloadAsync();
+        message = "Binance testnet hesabı doğrulandı ve güvenli biçimde bağlandı.";
+    });
+    private async Task ValidateAsync(Guid id) => await RunAsync(async () => { await Connections.ValidateAsync(execution!.WorkspaceId, execution.UserId, id); await ReloadAsync(); message = "Testnet bağlantısı yeniden doğrulandı."; });
+    private async Task RevokeAsync(Guid id) => await RunAsync(async () => { await Connections.RevokeAsync(execution!.WorkspaceId, execution.UserId, id); await ReloadAsync(); message = "Testnet bağlantısı ve şifreli gizli anahtar kaydı iptal edildi."; });
+    private async Task PromoteAsync() => await RunAsync(async () =>
+    {
+        var paper = eligiblePaper.SingleOrDefault(x => x.Id == selectedPaperId) ?? throw new InvalidOperationException("Testnet'e uygun paper motoru seçin.");
+        if (selectedConnectionId == Guid.Empty || paper.BacktestRunId is null) throw new InvalidOperationException("Sağlıklı testnet bağlantısı seçin.");
+        var deployment = await Operations.CreateDeploymentAsync(new(execution!.WorkspaceId, execution.UserId, $"Testnet {paper.Name}", paper.StrategyVersionId,
+            paper.BacktestRunId.Value, DeploymentMode.Testnet, selectedConnectionId, paper.Id));
+        try
+        {
+            await AccountCheckpoints.CaptureBaselineAsync(execution.WorkspaceId, execution.UserId, deployment.Id);
+        }
+        catch
+        {
+            await ReloadAsync();
+            throw;
+        }
+        await ReloadAsync();
+        message = "Testnet başlangıç bakiyesi doğrulandı. Motor hazır; emirler yalnız testnet hesabına, paper akışıyla eşleştirilerek gönderilecek.";
+    });
+    private async Task CaptureBaselineAsync(Guid deploymentId) => await RunAsync(async () =>
+    {
+        await AccountCheckpoints.CaptureBaselineAsync(execution!.WorkspaceId, execution.UserId, deploymentId);
+        await ReloadAsync();
+        message = "Testnet başlangıç bakiyesi doğrulandı. Motor güvenli başlangıç kuyruğuna alındı.";
+    });
+    private async Task RecheckAccountAsync(Guid deploymentId) => await RunAsync(async () =>
+    {
+        var result = await AccountCheckpoints.RecheckAsync(execution!.WorkspaceId, execution.UserId, deploymentId);
+        await ReloadAsync();
+        message = result.DifferenceCount == 0
+            ? "Testnet hesap bakiyesi fill ve komisyon kanıtlarıyla eşleşti. Şimdi güvenli devam kontrolünü çalıştırabilirsiniz."
+            : $"Testnet hesap bakiyesinde {result.DifferenceCount} açıklanamayan varlık farkı sürüyor; yeni emirler kapalı kaldı.";
+    });
+    private async Task RecheckAsync(Guid intentId) => await RunAsync(async () =>
+    {
+        var result = await Reconciliation.RecheckAsync(execution!.WorkspaceId, execution.UserId, intentId);
+        await ReloadAsync();
+        orderHistory = await TestnetExecution.OrdersAsync(execution.WorkspaceId, execution.UserId, historyDeploymentId, orderHistory?.Page ?? 1);
+        message = result.Message;
+    });
+    private async Task QueueResidualCloseAsync(Guid intentId) => await RunAsync(async () =>
+    {
+        var result = await Reconciliation.QueueResidualCloseAsync(execution!.WorkspaceId, execution.UserId, intentId);
+        pendingResidualCloseId = null;
+        await ReloadAsync();
+        orderHistory = await TestnetExecution.OrdersAsync(execution.WorkspaceId, execution.UserId, historyDeploymentId, orderHistory?.Page ?? 1);
+        message = result.Message;
+    });
+    private void ArmResidualClose(Guid intentId)
+    {
+        pendingResidualCloseId = intentId;
+        residualReturnFocusId = intentId;
+        residualFocusPending = true;
+    }
+    private void CancelResidualClose()
+    {
+        pendingResidualCloseId = null;
+        residualFocusPending = true;
+    }
+    private async Task ResumeAsync(Guid deploymentId) => await RunAsync(async () =>
+    {
+        await Reconciliation.ResumeAsync(execution!.WorkspaceId, execution.UserId, deploymentId);
+        await ReloadAsync();
+        if (historyDeploymentId == deploymentId && orderHistory is not null)
+            orderHistory = await TestnetExecution.OrdersAsync(execution.WorkspaceId, execution.UserId, deploymentId, orderHistory.Page);
+        message = "Açık mutabakat farkı kalmadı. Testnet motoru yeniden çalışıyor; 14 günlük temiz kanıt süresi son farktan itibaren hesaplanır.";
+    });
+    private async Task ReloadAsync()
+    {
+        connections = await Connections.ListAsync(execution!.WorkspaceId, execution.UserId);
+        deployments = await Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+        testnetSummaries = await TestnetExecution.ListAsync(execution.WorkspaceId, execution.UserId);
+        if (!eligiblePaper.Any(x => x.Id == selectedPaperId)) selectedPaperId = eligiblePaper.FirstOrDefault()?.Id ?? Guid.Empty;
+        if (!healthyConnections.Any(x => x.Id == selectedConnectionId)) selectedConnectionId = healthyConnections.FirstOrDefault()?.Id ?? Guid.Empty;
+    }
+    private async Task RunAsync(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        success = false;
+        message = null;
+        try { await action(); success = true; }
+        catch (Exception ex) { message = ExchangeFeedback.Failure(ex); }
+        finally { busy = false; }
+    }
+    private static string HealthLabel(ExchangeHealthState value) => TradingPresentation.Health(value);
+    private static bool CanCloseResidual(TestnetOrderHistoryItem order) =>
+        order.State == TestnetOrderState.ReconciliationRequired && order.ExecutedQuantity is > 0 && order.ExecutedQuantity < order.RequestedQuantity;
+    private static string AccountState(TestnetAccountCheckpointState? state) => state switch
+    {
+        TestnetAccountCheckpointState.Captured => "Başlangıç alındı",
+        TestnetAccountCheckpointState.Matched => "Eşleşti",
+        TestnetAccountCheckpointState.DifferencesFound => "Fark bulundu",
+        TestnetAccountCheckpointState.Failed => "Doğrulanamadı",
+        _ => "Eksik"
+    };
+    private static string OrderAction(string action) => action switch
+    {
+        "ENTRY" => "Pozisyon açılışı",
+        TestnetResidualClosePolicy.RecoveryAction => "Mutabakat kapatma emri",
+        _ => "Pozisyon azaltma / kapanış"
+    };
+    private static string CommissionSummary(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return "Komisyon yok";
+        try
+        {
+            var values = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, decimal>>(json);
+            return values is null || values.Count == 0 ? "Komisyon yok" :
+                string.Join(" · ", values.OrderBy(x => x.Key).Select(x => $"{x.Value:0.########} {x.Key}"));
+        }
+        catch (System.Text.Json.JsonException) { return "Kanıt okunamadı"; }
+    }
+    private static string FormatDate(DateTimeOffset? value) => value?.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm") ?? "Henüz yok";
+    private string DeploymentName(Guid id) => deployments.FirstOrDefault(x => x.Id == id)?.Name ?? "Testnet motoru";
+}

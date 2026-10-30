@@ -2,7 +2,77 @@
 @rendermode InteractiveServer
 
 <PageTitle>Alpheon — Fiyatlandırma</PageTitle>
-<section class="pricing-hero"><div class="shell"><p class="eyebrow">Şeffaf fiyatlandırma</p><h1>Kanıt düzeyine göre planla.</h1><p>Paper ile ücretsiz başla. Daha uzun veri, sağlamlık suite’i ve ekip görünürlüğü gerektiğinde yükselt.</p><div class="billing-toggle"><button type="button" aria-pressed="@(!_yearly)" @onclick="() => _yearly=false">Aylık</button><button type="button" aria-pressed="@_yearly" @onclick="() => _yearly=true">Yıllık · 2 ay avantajlı</button></div></div></section>
-<section class="pricing-table"><div class="shell"><div class="plans"><article class="plan"><p class="eyebrow">Başlangıç</p><h2>Paper</h2><div class="plan__amount tabular">₺0</div><div class="plan__period">aylık</div><ul><li>1 aktif paper worker</li><li>30 günlük performans</li><li>Temel sinyal hunisi</li></ul><a class="button button--ghost" href="/kayit">Ücretsiz başla</a></article><article class="plan plan--featured"><p class="eyebrow">En çok seçilen</p><h2>Analiz</h2><div class="plan__amount tabular">@(_yearly ? "₺6.900" : "₺690")</div><div class="plan__period">@(_yearly ? "yıllık toplam" : "aylık")</div><ul><li>3 yıllık nokta-zaman backtest</li><li>1H+4H / 4H karşılaştırması</li><li>Telegram bildirimleri</li></ul><a class="button" href="/kayit">14 gün ücretsiz dene</a></article><article class="plan"><p class="eyebrow">Derin doğrulama</p><h2>Profesyonel</h2><div class="plan__amount tabular">@(_yearly ? "₺14.900" : "₺1.490")</div><div class="plan__period">@(_yearly ? "yıllık toplam" : "aylık")</div><ul><li>Walk-forward ve maliyet stresi</li><li>2 paper worker</li><li>10 ekip üyesi</li></ul><a class="button button--ghost" href="/kayit">Profesyonel başla</a></article></div></div></section>
-<section class="comparison"><div class="shell"><div class="section-head"><div><p class="eyebrow">Karar kalitesi</p><h2 class="section-title">Sınırlar açık, sürpriz yok.</h2></div><p class="section-copy">Ücretli planlarda 14 gün deneme; düşürmeler dönem sonunda uygulanır.</p></div><div class="table-scroll"><table><thead><tr><th>Özellik</th><th>Paper</th><th>Analiz</th><th>Profesyonel</th></tr></thead><tbody><tr><td>Coin evreni</td><td>5</td><td>20</td><td>20</td></tr><tr><td>Rapor geçmişi</td><td>30 gün</td><td>1 yıl</td><td>3 yıl</td></tr><tr><td>Ekip</td><td>1</td><td>3</td><td>10</td></tr><tr><td>Gerçek emir</td><td>Kapalı</td><td>Kapalı</td><td>Kapalı</td></tr></tbody></table></div></div></section>
-@code { private bool _yearly; }
+
+<section class="pricing-hero">
+    <div class="shell">
+        <p class="eyebrow">Şeffaf fiyatlandırma</p>
+        <h1>Araştırmana uygun planı seç.</h1>
+        <p>Paper ile ücretsiz başla. İhtiyaç duyduğunda daha uzun veri ve ek araçlara geç.</p>
+        <div class="billing-toggle" aria-label="Faturalama dönemi">
+            <button type="button" aria-pressed="@AriaPressed(!yearly)" @onclick="() => yearly = false">Aylık</button>
+            <button type="button" aria-pressed="@AriaPressed(yearly)" @onclick="() => yearly = true">Yıllık · 2 ay avantajlı</button>
+        </div>
+    </div>
+</section>
+
+<section class="pricing-table">
+    <div class="shell">
+        <div class="plans">
+            @foreach (var plan in PlanCatalog.All)
+            {
+                <article class="plan @(plan.Code == "ANALYSIS" ? "plan--featured" : string.Empty)">
+                    <p class="eyebrow">@Eyebrow(plan)</p>
+                    <h2>@plan.Name</h2>
+                    <div class="plan__amount tabular">@Amount(plan)</div>
+                    <div class="plan__period">@Period(plan)</div>
+                    <ul>
+                        @foreach (var item in Highlights(plan))
+                        {
+                            <li>@item</li>
+                        }
+                    </ul>
+                    <a class="button @(plan.Code == "ANALYSIS" ? string.Empty : "button--ghost")" href="/kayit">@CallToAction(plan)</a>
+                </article>
+            }
+        </div>
+    </div>
+</section>
+
+<section class="comparison">
+    <div class="shell">
+        <div class="section-head">
+            <div><p class="eyebrow">Karar kalitesi</p><h2 class="section-title">Sınırlar açık, sürpriz yok.</h2></div>
+            <p class="section-copy">Ücretli planlarda 14 gün deneme; düşürmeler dönem sonunda uygulanır. Hiçbir plan canlı emir yetkisi vermez.</p>
+        </div>
+        <div class="table-scroll">
+            <table>
+                <thead><tr><th>Özellik</th>@foreach (var plan in PlanCatalog.All) { <th>@plan.Name</th> }</tr></thead>
+                <tbody>
+                    <tr><td>Coin/parite evreni</td>@foreach (var plan in PlanCatalog.All) { <td>@plan.MaxUniverseSize</td> }</tr>
+                    <tr><td>Tek backtestte tarihsel veri aralığı</td>@foreach (var plan in PlanCatalog.All) { <td>@PlanPromisePresentation.Retention(plan.ReportRetentionDays)</td> }</tr>
+                    <tr><td>Backtest dosyası saklama</td>@foreach (var plan in PlanCatalog.All) { <td>@PlanPromisePresentation.Retention(plan.ArtifactRetentionDays)</td> }</tr>
+                    <tr><td>Aktif paper worker</td>@foreach (var plan in PlanCatalog.All) { <td>@plan.MaxWorkers</td> }</tr>
+                    <tr><td>Ekip üyesi</td>@foreach (var plan in PlanCatalog.All) { <td>@plan.MaxTeamMembers</td> }</tr>
+                    @foreach (var promise in PlanPromisePresentation.FeaturePromises)
+                    {
+                        <tr><td>@promise.Label</td>@foreach (var plan in PlanCatalog.All) { <td>@PlanPromisePresentation.Availability(plan.Features, promise.Feature)</td> }</tr>
+                    }
+                    <tr><td>Canlı/gerçek emir</td>@foreach (var plan in PlanCatalog.All) { <td>Kapalı</td> }</tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+@code {
+    private static readonly System.Globalization.CultureInfo Turkish = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+    private bool yearly;
+
+    private BillingInterval SelectedInterval => yearly ? BillingInterval.Yearly : BillingInterval.Monthly;
+    private string Amount(PlanCatalogEntry plan) => plan.Price(SelectedInterval) is { } price ? price.Amount.ToString("C0", Turkish) : "₺0";
+    private string Period(PlanCatalogEntry plan) => plan.Prices.Count == 0 ? "süresiz ücretsiz" : yearly ? "yıllık toplam" : "aylık";
+    private static string Eyebrow(PlanCatalogEntry plan) => plan.Code switch { "PAPER" => "Başlangıç", "ANALYSIS" => "Genişletilmiş analiz", _ => "Derin doğrulama" };
+    private static string CallToAction(PlanCatalogEntry plan) => plan.Code == "PAPER" ? "Ücretsiz başla" : $"{plan.Prices[0].TrialDays} gün ücretsiz dene";
+    private static string AriaPressed(bool pressed) => pressed ? "true" : "false";
+    private static IReadOnlyList<string> Highlights(PlanCatalogEntry plan) => PlanPromisePresentation.Highlights(plan);
+}

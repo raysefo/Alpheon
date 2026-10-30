@@ -1,9 +1,205 @@
 @page "/uygulama/sinyaller"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
 @inject IEngineClient Engine
-<PageTitle>Alpheon — Sinyal hunisi</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Sinyal hunisi</p><h1>Sinyal kararlarının izini sür.</h1><p>Trendden riske kadar hangi kapının neden geçilmediğini görün.</p></div></div>
-<article class="surface surface--flat">@if(rows is null){<div class="page-loading">Sinyaller okunuyor…</div>}else if(rows.Count==0){<div class="empty-state"><div><strong>Henüz değerlendirme yok.</strong>Bir sonraki kapanmış 1H kararını bekleyin.</div></div>}else{<div class="table-scroll"><table class="data-table"><thead><tr><th>Zaman</th><th>Coin</th><th>Sonuç</th><th>Kalan kapılar</th><th>Skor</th></tr></thead><tbody>@foreach(var row in rows){<tr><td>@Formatters.DateTime(row.Timestamp)</td><td><strong>@row.Symbol</strong></td><td><span class="badge @(row.Passed?"badge--good":"badge--bad")">@(row.Passed?"Geçti":"Bekliyor")</span></td><td title="@string.Join(", ",row.Reasons)">@string.Join(" · ",row.Reasons)</td><td>@(row.Score?.ToString("N2")??"—")</td></tr>}</tbody></table></div><div class="mobile-card-list">@foreach(var row in rows){<article class="mobile-data-card"><strong>@row.Symbol</strong><dl><dt>Zaman</dt><dd>@Formatters.DateTime(row.Timestamp)</dd><dt>Sonuç</dt><dd>@(row.Passed?"Geçti":"Bekliyor")</dd><dt>Neden</dt><dd>@string.Join(" · ",row.Reasons)</dd></dl></article>}</div>}</article>
-@code { private IReadOnlyList<SignalEvaluationDto>? rows; protected override async Task OnInitializedAsync()=>rows=await Engine.GetSignalsAsync(200); }
+@inject IStrategyOperationsService Operations
+@inject IStrategyCatalogService Strategies
+@inject ITradingViewIntegrationService TradingView
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<Signals> Logger
+
+<PageTitle>Alpheon — Sinyaller</PageTitle>
+
+<div class="workspace-head">
+    <div><h1>Sinyaller</h1><p>Stratejinin neden işlem açtığını veya beklediğini gör. Buradan emir verilmez.</p></div>
+    <button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">@(loading ? "Yenileniyor…" : "Yenile")</button>
+</div>
+
+@if (activeDeployment is not null)
+{
+    <section class="decision-context" aria-label="Aktif strateji bağlamı">
+        <div><span>Çalışan deneme</span><strong>@activeDeployment.Name</strong></div>
+        <div><span>Strateji sürümü</span><strong>@VersionLabel(activeDeployment.StrategyVersionId)</strong></div>
+        <div><span>Nerede çalışıyor</span><strong>@ModeLabel(activeDeployment.Mode) · @activeDeployment.SettlementAsset</strong></div>
+        <div><span>Başlangıç</span><strong>@(activeDeployment.StartedAt?.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm") ?? "Hazırlanıyor")</strong></div>
+    </section>
+}
+else if (!loading && loadError is null)
+{
+    <div class="decision-warning" role="status"><strong>Çalışan deneme bulunamadı.</strong><span>Aşağıda varsa geçmiş kararlar görünür. Yeni kararlar görmek için stratejini test edip sanal deneme hazırla.</span><a href="/uygulama/strateji">Strateji hazırla</a></div>
+}
+
+<section class="decision-tools" aria-label="Karar filtresi">
+    <label><span>Coin çifti</span><select @bind="selectedSymbol" disabled="@(loading || loadError is not null)"><option value="">Tüm coinler</option>@foreach (var symbol in symbols) { <option value="@symbol">@symbol</option> }</select></label>
+    <div><span>Gösterilen kayıt</span><strong>@FilteredTimeline.Count</strong></div>
+    <div><span>İşleme girmeyen</span><strong>@FilteredTimeline.Count(item => item.Kind == "blocked")</strong></div>
+    <div><span>Gerçekleşen işlem</span><strong>@FilteredTimeline.Count(item => item.Kind == "trade")</strong></div>
+</section>
+
+<article class="surface decision-surface">
+    @if (loading)
+    {
+        <div class="page-loading">İşlem kararları yükleniyor…</div>
+    }
+    else if (loadError is not null)
+    {
+        <div class="empty-state" role="alert"><div><strong>Kararlar yüklenemedi.</strong><p>@loadError</p><button class="button button--ghost" type="button" @onclick="LoadAsync">Yeniden dene</button></div></div>
+    }
+    else if (timeline.Count == 0)
+    {
+        <div class="empty-state"><div><strong>Henüz bir işlem kararı yok.</strong><span>Sanal deneme fiyatları değerlendirdiğinde işlem açma veya bekleme nedeni burada görünür.</span></div></div>
+    }
+    else if (FilteredTimeline.Count == 0)
+    {
+        <div class="empty-state"><div><strong>Bu coin için olay bulunamadı.</strong><span>Başka bir coin seç veya tüm coinleri göster.</span></div></div>
+    }
+    else
+    {
+        <ol class="decision-timeline">
+            @foreach (var item in FilteredTimeline)
+            {
+                <li data-kind="@item.Kind">
+                    <div class="decision-time"><time datetime="@item.Timestamp.ToString("O")">@Formatters.DateTime(item.Timestamp)</time><span>@item.Symbol</span></div>
+                    <article>
+                        <div class="decision-head"><div><span class="decision-type">@item.TypeLabel</span><h2>@item.Title</h2></div></div>
+                        <div class="decision-reason"><strong>Neden?</strong><span>@item.Explanation</span></div>
+                        @if (item.Evidence.Count > 0)
+                        {
+                            <details class="progressive-panel"><summary>Kararın teknik ayrıntıları</summary><dl class="decision-evidence progressive-panel__body">@foreach (var evidence in item.Evidence) { <div><dt>@evidence.Key</dt><dd>@evidence.Value</dd></div> }</dl></details>
+                        }
+                        @if (item.Chartable) { <a class="decision-chart-link" href="@ChartLink(item)">Grafikte bu zamanı incele →</a> }
+                    </article>
+                </li>
+            }
+        </ol>
+    }
+</article>
+
+@code {
+    private WorkspaceExecutionContext? execution;
+    private IReadOnlyList<StrategyVersionOption> versions = [];
+    private DeploymentSummary? activeDeployment;
+    private List<DecisionItem> timeline = [];
+    private IReadOnlyList<string> symbols = [];
+    private string selectedSymbol = string.Empty;
+    private bool loading = true;
+    private string? loadError;
+    private IReadOnlyList<DecisionItem> FilteredTimeline => string.IsNullOrWhiteSpace(selectedSymbol)
+        ? timeline
+        : timeline.Where(item => item.Symbol == selectedSymbol).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        execution = await WorkspaceContext.RequireAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (execution is null) return;
+        loading = true; loadError = null;
+        try
+        {
+            var signalTask = Engine.GetSignalsAsync(300);
+            var tradeTask = Engine.GetTradesAsync(200);
+            var deploymentTask = Operations.ListDeploymentsAsync(execution.WorkspaceId, execution.UserId);
+            var versionTask = Strategies.ListVersionsAsync(execution.WorkspaceId, execution.UserId);
+            var externalTask = TradingView.ListSignalsAsync(execution.WorkspaceId, execution.UserId, 100);
+            await Task.WhenAll(signalTask, tradeTask, deploymentTask, versionTask, externalTask);
+            versions = versionTask.Result;
+            activeDeployment = deploymentTask.Result
+                .Where(item => item.State is DeploymentState.Running or DeploymentState.Starting)
+                .OrderByDescending(item => item.StartedAt).FirstOrDefault();
+            timeline = signalTask.Result.Select(FromSignal)
+                .Concat(tradeTask.Result.Select(FromTrade))
+                .Concat(externalTask.Result.Select(FromExternal))
+                .OrderByDescending(item => item.Timestamp).ThenBy(item => item.Symbol, StringComparer.Ordinal)
+                .Take(400).ToList();
+            symbols = timeline.Select(item => item.Symbol).Distinct(StringComparer.Ordinal).Order().ToArray();
+            if (selectedSymbol.Length > 0 && !symbols.Contains(selectedSymbol, StringComparer.Ordinal)) selectedSymbol = string.Empty;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "İşlem kararları yüklenemedi.");
+            loadError = "Bağlantını kontrol edip yeniden dene. Son kararlar şu anda doğrulanamıyor.";
+        }
+        finally { loading = false; }
+    }
+
+    private static DecisionItem FromSignal(SignalEvaluationDto signal)
+    {
+        var reasons = signal.Reasons.Count == 0 ? ["ALL_GATES_PASSED"] : signal.Reasons;
+        var blocked = !signal.Passed;
+        return new(signal.Timestamp, signal.Symbol, blocked ? "blocked" : "passed",
+            blocked ? "Sinyal işleme dönüşmedi" : "İşlem koşulları sağlandı",
+            blocked ? "Sinyal değerlendirmesi" : "Giriş adayı",
+            string.Join(" · ", reasons.Select(ReasonLabel)), signal.Score, Evidence(signal.Metrics), true);
+    }
+
+    private static DecisionItem FromTrade(TradeDto trade)
+    {
+        var title = trade.Action switch
+        {
+            "ENTRY" => $"{DirectionLabel(trade.Direction)} işlem açıldı",
+            "PARTIAL_TP1" => "İlk kâr hedefinde kısmi kapanış",
+            "CLOSE" => "İşlem kapandı",
+            _ => $"{trade.Action} işlem olayı"
+        };
+        var evidence = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["Fiyat"] = trade.Price.ToString("N6"),
+            ["Miktar"] = trade.Quantity.ToString("N6"),
+            ["Net sonuç"] = trade.NetPnl.ToString("N2"),
+            ["Komisyon"] = trade.Fees.ToString("N4")
+        };
+        if (trade.Funding != 0) evidence["Fonlama maliyeti"] = trade.Funding.ToString("N4");
+        return new(trade.Timestamp, trade.Symbol, "trade", title, "Gerçekleşen işlem",
+            ReasonLabel(trade.Reason ?? trade.Action), null, evidence, true);
+    }
+
+    private static DecisionItem FromExternal(ExternalSignalSummary signal) => new(
+        signal.SourceTimestamp, signal.Symbol, "external",
+        signal.Action switch { ExternalSignalAction.Buy => "TradingView alış gözlemi", ExternalSignalAction.Sell => "TradingView satış gözlemi", _ => "TradingView çıkış gözlemi" },
+        $"Dış sinyal · {signal.ConnectionName}",
+        "Bu kayıt yalnızca doğrulanmış bir dış gözlemdir; emir veya pozisyon üretmemiştir.", null,
+        new Dictionary<string, string> { ["Fiyat"] = signal.Price.ToString("N6"), ["Zaman dilimi"] = signal.Timeframe }, false);
+
+    private static IReadOnlyDictionary<string, string> Evidence(System.Text.Json.JsonElement metrics)
+    {
+        if (metrics.ValueKind != System.Text.Json.JsonValueKind.Object) return new Dictionary<string, string>();
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["adx"] = "Eğilim gücü (ADX)", ["efficiency"] = "Hareket verimliliği", ["beta"] = "BTC ile ilişki (beta)",
+            ["quote_volume"] = "İşlem hacmi", ["atr_pct"] = "Oynaklık (ATR %)", ["score"] = "Sinyal puanı"
+        };
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in metrics.EnumerateObject())
+            if (labels.TryGetValue(property.Name, out var label) && property.Value.ValueKind == System.Text.Json.JsonValueKind.Number)
+                result[label] = property.Value.TryGetDecimal(out var number) ? number.ToString("N3") : property.Value.GetRawText();
+        return result;
+    }
+
+    private string VersionLabel(Guid versionId)
+    {
+        var version = versions.FirstOrDefault(item => item.VersionId == versionId);
+        return version is null ? $"Sürüm {versionId.ToString("N")[..8]}" : $"{version.StrategyName} · v{version.VersionNumber}";
+    }
+
+    private static string ModeLabel(DeploymentMode mode) => mode switch { DeploymentMode.Paper => "Sanal deneme", DeploymentMode.Testnet => "Borsa test hesabı", _ => "Gerçek hesap (kilitli)" };
+    private static string DirectionLabel(string direction) => Formatters.TradeDirection(direction);
+    private static string ChartLink(DecisionItem item) =>
+        $"/uygulama?symbol={Uri.EscapeDataString(item.Symbol)}&at={item.Timestamp.ToUnixTimeSeconds()}";
+    private static string ReasonLabel(string reason) => Formatters.TradeReason(reason);
+
+    private sealed record DecisionItem(
+        DateTimeOffset Timestamp,
+        string Symbol,
+        string Kind,
+        string Title,
+        string TypeLabel,
+        string Explanation,
+        decimal? Score,
+        IReadOnlyDictionary<string, string> Evidence,
+        bool Chartable);
+}

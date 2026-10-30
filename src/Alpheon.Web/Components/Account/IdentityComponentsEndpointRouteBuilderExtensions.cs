@@ -10,6 +10,7 @@ using Microsoft.Extensions.Primitives;
 using Alpheon.Web.Components.Account.Pages;
 using Alpheon.Web.Components.Account.Pages.Manage;
 using Alpheon.Web.Data;
+using Alpheon.Application;
 
 namespace Microsoft.AspNetCore.Routing;
 
@@ -21,6 +22,19 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
 
         var accountGroup = endpoints.MapGroup("/Account");
+
+        accountGroup.MapPost("/SelectWorkspace", async Task<IResult> (
+            ClaimsPrincipal user, IWorkspaceService workspaces, [FromForm] Guid workspaceId,
+            [FromForm] string returnUrl, CancellationToken cancellationToken) =>
+        {
+            var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (user.Identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(userId)) return Results.Unauthorized();
+            if (returnUrl.Length > 2048 || !returnUrl.StartsWith('/') || returnUrl.StartsWith("//", StringComparison.Ordinal)
+                || returnUrl.Contains('\\') || returnUrl.Any(char.IsControl)) return Results.BadRequest();
+            try { await workspaces.SelectAsync(userId, workspaceId, cancellationToken); }
+            catch (UnauthorizedAccessException) { return Results.Forbid(); }
+            return Results.LocalRedirect(returnUrl);
+        }).RequireAuthorization();
 
         accountGroup.MapPost("/PerformExternalLogin", (
             HttpContext context,
@@ -61,11 +75,11 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             var user = await userManager.GetUserAsync(context.User);
             if (user is null)
             {
-                return Results.NotFound($"Unable to load user with ID '{userManager.GetUserId(context.User)}'.");
+                return Results.NotFound("Kullanıcı hesabı yüklenemedi.");
             }
 
             var userId = await userManager.GetUserIdAsync(user);
-            var userName = await userManager.GetUserNameAsync(user) ?? "User";
+            var userName = await userManager.GetUserNameAsync(user) ?? "Alpheon kullanıcısı";
             var optionsJson = await signInManager.MakePasskeyCreationOptionsAsync(new()
             {
                 Id = userId,
@@ -119,13 +133,13 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             var user = await userManager.GetUserAsync(context.User);
             if (user is null)
             {
-                return Results.NotFound($"Unable to load user with ID '{userManager.GetUserId(context.User)}'.");
+                return Results.NotFound("Kullanıcı hesabı yüklenemedi.");
             }
 
             var userId = await userManager.GetUserIdAsync(user);
-            downloadLogger.LogInformation("User with ID '{UserId}' asked for their personal data.", userId);
+            downloadLogger.LogInformation("'{UserId}' kimlikli kullanıcı kişisel verilerini istedi.", userId);
 
-            // Only include personal data for download
+            // Yalnız indirmeye açık kişisel verileri dahil et.
             var personalData = new Dictionary<string, string>();
             var personalDataProps = typeof(ApplicationUser).GetProperties().Where(
                 prop => Attribute.IsDefined(prop, typeof(PersonalDataAttribute)));
@@ -137,14 +151,14 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
             var logins = await userManager.GetLoginsAsync(user);
             foreach (var l in logins)
             {
-                personalData.Add($"{l.LoginProvider} external login provider key", l.ProviderKey);
+                personalData.Add($"{l.LoginProvider} harici giriş sağlayıcısı anahtarı", l.ProviderKey);
             }
 
-            personalData.Add("Authenticator Key", (await userManager.GetAuthenticatorKeyAsync(user))!);
+            personalData.Add("Doğrulama uygulaması anahtarı", (await userManager.GetAuthenticatorKeyAsync(user))!);
             var fileBytes = JsonSerializer.SerializeToUtf8Bytes(personalData);
 
-            context.Response.Headers.TryAdd("Content-Disposition", "attachment; filename=PersonalData.json");
-            return TypedResults.File(fileBytes, contentType: "application/json", fileDownloadName: "PersonalData.json");
+            context.Response.Headers.TryAdd("Content-Disposition", "attachment; filename=KisiselVeriler.json");
+            return TypedResults.File(fileBytes, contentType: "application/json", fileDownloadName: "KisiselVeriler.json");
         });
 
         return accountGroup;

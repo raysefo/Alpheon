@@ -5,7 +5,7 @@
     <div class="site-nav__inner shell">
         <a class="brand" href="/" aria-label="Alpheon ana sayfa"><span class="brand-mark" aria-hidden="true"></span><span>Alpheon</span></a>
         <nav class="nav-links" aria-label="Sayfa bağlantıları">
-            <a href="/#nasil-calisir">Nasıl çalışır</a><a href="/strateji-seffafligi">Risk yaklaşımı</a><a href="/fiyatlandirma">Fiyatlandırma</a>
+            <a href="/#nasil-calisir">Nasıl çalışır</a><a href="/demo">Eğitim demosu</a><a href="/strateji-seffafligi">Risk yaklaşımı</a><a href="/fiyatlandirma">Fiyatlandırma</a>
         </nav>
         <div class="nav-actions">
             <AuthorizeView>
@@ -13,10 +13,29 @@
                 <NotAuthorized><a class="button button--ghost" href="/giris">Giriş yap</a><a class="button" href="/kayit">Ücretsiz başla <span aria-hidden="true">→</span></a></NotAuthorized>
             </AuthorizeView>
         </div>
+        <button class="menu-button" type="button" aria-label="Menüyü aç" aria-expanded="false" aria-controls="mobile-menu" data-menu-button>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h16M4 16h16" /></svg>
+        </button>
     </div>
 </header>
+<nav id="mobile-menu" class="mobile-menu" aria-label="Mobil menü" aria-hidden="true" data-mobile-menu data-open="false" inert>
+    <div class="mobile-menu__head">
+        <a class="brand" href="/" aria-label="Alpheon ana sayfa"><span class="brand-mark" aria-hidden="true"></span><span>Alpheon</span></a>
+        <button class="menu-button" type="button" aria-label="Menüyü kapat" data-menu-close>
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+    </div>
+    <a href="/#nasil-calisir">Nasıl çalışır</a>
+    <a href="/demo">Eğitim demosu</a>
+    <a href="/strateji-seffafligi">Risk yaklaşımı</a>
+    <a href="/fiyatlandirma">Fiyatlandırma</a>
+    <AuthorizeView>
+        <Authorized><a class="button" href="/uygulama">Çalışma alanına git</a></Authorized>
+        <NotAuthorized><a href="/giris">Giriş yap</a><a class="button" href="/kayit">Ücretsiz başla</a></NotAuthorized>
+    </AuthorizeView>
+</nav>
 <main id="icerik">@Body</main>
 <footer class="footer">
-    <div class="footer__grid shell"><div><a class="brand" href="/"><span class="brand-mark"></span>Alpheon</a><p>Kuralları görünür paper-trading araştırma alanı.</p></div>
-        <nav class="footer-links" aria-label="Alt menü"><a href="/fiyatlandirma">Fiyatlandırma</a><a href="/strateji-seffafligi">Risk bildirimi</a><a href="/giris">Giriş</a></nav></div>
+    <div class="footer__grid shell"><div><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>Alpheon</a><p>Strateji araştırma ve paper işlem alanı.</p></div>
+        <nav class="footer-links" aria-label="Alt menü"><a href="/fiyatlandirma">Fiyatlandırma</a><a href="/strateji-seffafligi">Risk yaklaşımı</a><a href="/risk-bildirimi">Risk bildirimi</a><a href="/gizlilik">Gizlilik</a><a href="/giris">Giriş</a></nav></div>
 </footer>

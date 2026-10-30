@@ -1,8 +1,156 @@
 @page "/uygulama/bildirimler"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject INotificationPreferenceService NotificationPreferences
+@inject ILogger<Notifications> Logger
+
 <PageTitle>Alpheon — Bildirimler</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Bildirimler</p><h1>Karar gerektiren olayları burada takip et.</h1><p>Tekrarlanan gürültü engellenir; durma, veri gecikmesi ve pozisyon yaşam döngüsü bildirilir.</p></div></div>
-<article class="surface"><div class="settings-list">@foreach(var item in items){<div class="settings-row"><div><h3>@item.title</h3><p>@item.copy</p></div><button class="toggle" type="button" aria-label="@item.title" aria-pressed="@item.enabled" @onclick="()=>Toggle(item.title)"></button></div>}</div></article>
-@code { private List<(string title,string copy,bool enabled)> items=[("Bot durdu veya heartbeat gecikti","Kritik · anında Telegram ve panel",true),("Pozisyon açıldı veya kapandı","Coin, yön, fiyat ve neden",true),("Risk durdurması","Günlük kayıp, drawdown veya ardışık kayıp",true),("Günlük özet","Her gün 21:00 · Europe/Istanbul",false)];private void Toggle(string title){var i=items.FindIndex(x=>x.title==title);var x=items[i];items[i]=(x.title,x.copy,!x.enabled);} }
+<div class="workspace-head"><div><h1>Bildirimler</h1><p>Hangi haberleri almak istediğini ve ne zaman gönderileceğini seç.</p></div><a class="button button--ghost" href="/uygulama/ayarlar">Telegram bağlantısı</a></div>
+@if (loading) { <p role="status">Bildirim tercihleri yükleniyor…</p> }
+else if (loadError is not null)
+{
+    <div class="empty-state" role="alert"><div><strong>Bildirim tercihleri yüklenemedi.</strong><p>@loadError</p><button class="button button--ghost" type="button" @onclick="LoadAsync">Yeniden dene</button></div></div>
+}
+else
+{
+@if (!canManage){<div class="empty-state"><strong>Yalnız görüntüleme</strong>Bildirim tercihlerini yalnız çalışma alanı sahibi veya yöneticisi değiştirebilir.</div>}
+
+<div class="notification-layout">
+    <article class="surface notification-events">
+        <div class="surface-head"><div><h2>Hangi bildirimleri almak istersin?</h2><p>Aç / kapat değişiklikleri hemen kaydedilir ve çalışma alanının tamamına uygulanır.</p></div></div>
+        <div class="settings-list">
+            @foreach(var item in items)
+            {
+                <div class="settings-row"><div><h3>@item.Title</h3><p>@item.Copy</p></div><button class="notification-toggle" type="button" aria-label="@item.Title" aria-pressed="@AriaPressed(item.Enabled)" @onclick="() => ToggleAsync(item.Key)" disabled="@(!canManage || saving || savingKey is not null)"><span class="toggle" aria-hidden="true" aria-pressed="@AriaPressed(item.Enabled)"></span><span>@(savingKey == item.Key ? "Kaydediliyor…" : item.Enabled ? "Açık" : "Kapalı")</span></button></div>
+                @if (feedbackKey == item.Key && preferenceMessage is not null)
+                {
+                    <div class="notification-feedback" data-success="@preferenceSuccess.ToString().ToLowerInvariant()" role="status">@preferenceMessage</div>
+                }
+            }
+        </div>
+    </article>
+
+    <aside class="surface delivery-card">
+        <div class="surface-head"><div><h2>Ne zaman gönderilsin?</h2><p>Bu bölümdeki değişiklikler “Zaman ayarlarını kaydet” ile uygulanır.</p></div></div>
+        <label class="delivery-field"><span>Gönderim biçimi</span><select aria-label="Gönderim biçimi" @bind="deliveryMode" @bind:after="ScheduleChanged" disabled="@ScheduleLocked"><option value="Instant">Anlık bildirim</option><option value="Digest">Toplu özet</option></select></label>
+        <p class="schedule-help">Sessiz saatler isteğe bağlıdır. Bu saatler arasında normal bildirimler bekletilir.</p>
+        <div class="quiet-grid"><label class="delivery-field"><span>Sessiz saat başlangıcı</span><input type="time" @bind="quietStart" @bind:after="ScheduleChanged" disabled="@ScheduleLocked" /></label><label class="delivery-field"><span>Sessiz saat bitişi</span><input type="time" @bind="quietEnd" @bind:after="ScheduleChanged" disabled="@ScheduleLocked" /></label></div>
+        @if (quietStart is not null || quietEnd is not null) { <button class="button button--ghost quiet-clear" type="button" @onclick="ClearQuietHours" disabled="@ScheduleLocked">Sessiz saatleri kaldır</button> }
+        @if (quietStart is not null && quietStart == quietEnd) { <p class="schedule-help">Başlangıç ve bitiş aynı olduğu için sessiz saat uygulanmaz.</p> }
+        <label class="delivery-field"><span>Saat dilimi</span><select aria-label="Saat dilimi" @bind="timeZoneId" @bind:after="ScheduleChanged" disabled="@ScheduleLocked"><option value="Europe/Istanbul">İstanbul (Türkiye saati)</option><option value="UTC">UTC (evrensel saat)</option></select></label>
+        <p class="schedule-help" role="status">@(timeZoneId == "UTC" ? "Bu bölümdeki saatler ve 09.00 özetleri UTC saatine göredir." : "Bu bölümdeki saatler ve 09.00 özetleri İstanbul saatine göredir.")</p>
+        <p class="delivery-note">Kritik risk ve bağlantı uyarıları sessiz saatlerde de hemen gönderilir.</p><details class="progressive-panel"><summary>Sessiz saatler ve özetler nasıl çalışır?</summary><div class="progressive-panel__body"><p class="delivery-note">Sessiz saat istemiyorsanız iki saat alanını da boş bırakın. Günlük performans özeti yerel saatinizle 09.00'da, haftalık özet pazartesi 09.00'da hazırlanır. Risk durdurması, motor durması ve veri bağlantısı sorunları sessiz saatte de anında gönderilir; diğer olaylar sessiz saat bitimine ertelenir. Toplu özet seçildiğinde kritik olmayan olaylar birleştirilir.</p></div></details>
+        @if (scheduleDirty) { <p class="schedule-unsaved" role="status">Zaman ayarlarında kaydedilmemiş değişiklik var.</p> }
+        <button class="button" type="button" @onclick="SaveScheduleAsync" disabled="@ScheduleLocked">@(saving ? "Kaydediliyor…" : "Zaman ayarlarını kaydet")</button>
+        @if (message is not null){<div class="notification-feedback" data-success="@success.ToString().ToLowerInvariant()" role="status">@message</div>}
+    </aside>
+</div>
+}
+
+@code {
+    private WorkspaceExecutionContext? execution;
+    private List<NotificationItem> items = [];
+    private string deliveryMode = "Instant", timeZoneId = "Europe/Istanbul";
+    private TimeOnly? quietStart, quietEnd;
+    private string? message;
+    private bool saving, success, canManage, loading = true, scheduleDirty, preferenceSuccess;
+    private string? savingKey, feedbackKey, preferenceMessage, loadError;
+    private bool ScheduleLocked => !canManage || saving || savingKey is not null;
+
+    private static readonly NotificationItem[] Defaults =
+    [
+        new(NotificationPreferenceKeys.PriceAlert, "Fiyat alarmı", "Kaydedilen eşik geçildiğinde Telegram uyarısı"),
+        new(NotificationPreferenceKeys.NewSignal, "Yeni sinyal", "Coin çifti, yön, skor ve karar özeti"),
+        new(NotificationPreferenceKeys.PositionLifecycle, "İşlem açılışı veya kapanışı", "Fiyat, miktar, maliyet ve kapanış nedeni"),
+        new(NotificationPreferenceKeys.RiskStop, "Kayıp sınırına ulaşıldı", "Günlük kayıp, bakiye düşüşü veya art arda kayıp nedeniyle durdurma"),
+        new(NotificationPreferenceKeys.BotStopped, "Sanal deneme durdu veya yanıt vermiyor", "Denemeyi çalıştıran sistemin durum uyarısı"),
+        new(NotificationPreferenceKeys.DataConnectionIssue, "Veri bağlantısı sorunu", "Piyasa verisi geciktiğinde veya kesildiğinde"),
+        new(NotificationPreferenceKeys.ApiTokenExpiry, "Rapor erişim anahtarının süresi doluyor", "Başka uygulamalara rapor okuma izni veren API anahtarının bitimine 14 gün kaldığında"),
+        new(NotificationPreferenceKeys.DailySummary, "Günlük performans özeti", "Her gün 09.00 · Net sonuç, maliyet, işlem ve risk görünümü"),
+        new(NotificationPreferenceKeys.WeeklySummary, "Haftalık performans özeti", "Pazartesi 09.00 · Haftalık sonuç, bakiye düşüşü ve coin katkısı")
+    ];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+    private async Task LoadAsync()
+    {
+        loading = true; loadError = null;
+        try
+        {
+            execution = await WorkspaceContext.RequireAsync();
+            canManage = WorkspaceRolePermissions.CanManage(execution.Role);
+            var saved = await NotificationPreferences.GetAsync(execution.WorkspaceId, execution.UserId);
+            var savedByKey = saved.ToDictionary(x => x.Key, StringComparer.Ordinal);
+            items = Defaults.Select(item => item with
+            {
+                Enabled = savedByKey.TryGetValue(item.Key, out var preference)
+                    ? preference.Enabled
+                    : NotificationPreferenceKeys.Defaults[item.Key]
+            }).ToList();
+            var schedule = saved.FirstOrDefault();
+            if (schedule is not null)
+            {
+                deliveryMode = schedule.DeliveryMode.ToString();
+                quietStart = schedule.QuietHoursStart;
+                quietEnd = schedule.QuietHoursEnd;
+                timeZoneId = schedule.TimeZoneId;
+            }
+            scheduleDirty = false;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Bildirim tercihleri yüklenemedi.");
+            loadError = "Bağlantını kontrol edip yeniden dene. Kayıtlı tercihler okunmadan değişiklik yapılamaz.";
+        }
+        finally { loading = false; }
+    }
+
+    private void ScheduleChanged() { scheduleDirty = true; message = null; }
+    private void ClearQuietHours() { quietStart = quietEnd = null; ScheduleChanged(); }
+
+    private async Task ToggleAsync(string key)
+    {
+        if (execution is null || ScheduleLocked) return;
+        var index = items.FindIndex(item => item.Key == key);
+        if (index < 0) return;
+        var previous = items[index];
+        items[index] = previous with { Enabled = !previous.Enabled };
+        savingKey = key; feedbackKey = key; preferenceMessage = null;
+        try
+        {
+            await NotificationPreferences.SetAsync(execution.WorkspaceId, execution.UserId, key, items[index].Enabled);
+            preferenceSuccess = true;
+            preferenceMessage = $"{previous.Title}: {(items[index].Enabled ? "açık" : "kapalı")} olarak kaydedildi.";
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Logger.LogError(exception, "Bildirim tercihi kaydedilemedi. WorkspaceId: {WorkspaceId}, Key: {Key}", execution.WorkspaceId, key);
+            items[index] = previous; preferenceSuccess = false;
+            preferenceMessage = "Değişiklik kaydedilemedi; önceki tercih korundu. Yeniden deneyebilirsin.";
+        }
+        finally { savingKey = null; }
+    }
+
+    private async Task SaveScheduleAsync()
+    {
+        if (execution is null || ScheduleLocked) return;
+        if ((quietStart is null) != (quietEnd is null))
+        {
+            success = false; message = "Sessiz saat başlangıcını ve bitişini birlikte seç veya “Sessiz saatleri kaldır” düğmesini kullan.";
+            return;
+        }
+        saving = true; message = null;
+        try
+        {
+            var mode = Enum.Parse<NotificationDeliveryMode>(deliveryMode);
+            await NotificationPreferences.SetScheduleAsync(execution.WorkspaceId, execution.UserId, mode, quietStart, quietEnd, timeZoneId);
+            success = true; scheduleDirty = false; message = "Zaman ayarları kaydedildi.";
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException) { Logger.LogError(exception, "Bildirim teslimat düzeni kaydedilemedi. WorkspaceId: {WorkspaceId}", execution.WorkspaceId); success = false; message = "Bildirim teslimat düzeni kaydedilemedi. Saat dilimi ve sessiz saatleri kontrol edip tekrar deneyin."; }
+        finally { saving = false; }
+    }
+
+    private static string AriaPressed(bool pressed) => pressed ? "true" : "false";
+    private sealed record NotificationItem(string Key, string Title, string Copy, bool Enabled = false);
+}

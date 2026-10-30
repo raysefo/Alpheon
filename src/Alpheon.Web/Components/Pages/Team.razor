@@ -1,5 +1,113 @@
 @page "/uygulama/ekip"
 @layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ITeamService Teams
+@inject ITeamInvitationEmailSender InvitationEmails
+@inject NavigationManager Navigation
+@inject ILogger<Team> Logger
+
 <PageTitle>Alpheon — Ekip</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Ekip ve roller</p><h1>Karar görünürlüğünü paylaş.</h1><p>Owner, Admin, Analyst ve Viewer rolleri aynı workspace sınırında çalışır.</p></div><button class="button" disabled title="Davet gönderimi e-posta sağlayıcısı yapılandırıldığında açılır">Üye davet et</button></div><article class="surface"><div class="settings-list"><div class="settings-row"><div><h3>Workspace Owner</h3><p>Abonelik, ödeme, ekip ve sahiplik yetkisi</p></div><span class="badge badge--good">Owner</span></div></div></article>
+<div class="workspace-head"><div><h1>Ekip</h1><p>Üyeleri, rolleri ve çalışma alanı davetlerini yönetin.</p></div><span class="badge">@(overview is null ? "—" : $"{overview.Members.Count} / {overview.MaximumMembers}")</span></div>
+
+@if (overview is null)
+{
+    <article class="surface"><p>Ekip yükleniyor…</p></article>
+}
+else
+{
+    <div class="workspace-grid team-grid">
+        <article class="surface surface--wide">
+            <div class="surface-head"><div><h2>Üyeler</h2><p>Kimin ne yapabileceğini buradan yönet. Çalışma alanı sahibi bu ekrandan değiştirilemez.</p></div></div>
+            <div class="settings-list">
+                @foreach (var member in overview.Members)
+                {
+                    <div class="settings-row team-row">
+                        <div><h3>@(string.IsNullOrWhiteSpace(member.DisplayName) ? member.Email : member.DisplayName)</h3><p>@member.Email @(member.IsCurrentUser ? "· Siz" : "")</p></div>
+                        @if (overview.CanManage && member.Role != WorkspaceRole.Owner && !member.IsCurrentUser)
+                        {
+                            <select value="@member.Role" @onchange="args => ChangeRoleAsync(member, args)"><option value="Admin">Yönetici — alanı ve ekibi yönetir</option><option value="Analyst">Analist — strateji ve analiz</option><option value="Viewer">İzleyici — yalnız görüntüleme</option></select>
+                            <button class="mini-action mini-action--danger" type="button" @onclick="() => RemoveAsync(member)" disabled="@busy">Kaldır</button>
+                        }
+                        else { <span class="badge @(member.Role == WorkspaceRole.Owner ? "badge--good" : "")">@RoleLabel(member.Role)</span> }
+                    </div>
+                }
+            </div>
+        </article>
+
+        @if (overview.CanManage && overview.TeamEnabled)
+        {
+            <article class="surface">
+                <div class="surface-head"><div><h2>Üye davet et</h2><p>Bağlantı 7 gün ve tek kullanım için geçerlidir.</p></div></div>
+                <div class="form-stack">
+                    <label class="field"><span>E-posta</span><input type="email" maxlength="256" autocomplete="email" @bind="inviteEmail" placeholder="uye@ornek.com" /></label>
+                    <label class="field"><span>Rol</span><select @bind="inviteRole"><option value="Analyst">Analist — strateji ve analiz</option><option value="Viewer">İzleyici — yalnız görüntüleme</option>@if (overview.CurrentRole == WorkspaceRole.Owner) { <option value="Admin">Yönetici — alanı ve ekibi yönetir</option> }</select></label>
+                    <button class="button" type="button" @onclick="InviteAsync" disabled="@busy">@(busy ? "İşleniyor…" : "Davet gönder")</button>
+                </div>
+                @if (inviteUrl is not null)
+                {
+                    <div class="invite-result" role="status"><strong>@(emailDelivered ? "Davet gönderildi" : "Davet bağlantısı hazır")</strong><p>@(emailDelivered ? "Hedef kullanıcıya e-posta gönderildi. Bağlantı yedi gün ve tek kullanım için geçerlidir." : "Bu bağlantıyı yalnız hedef kişiye güvenli kanaldan gönderin.")</p><input readonly value="@inviteUrl" aria-label="Davet bağlantısı" /><a class="button button--ghost" href="@inviteUrl">Bağlantıyı kontrol et</a></div>
+                }
+            </article>
+        }
+        else if (overview.CanManage)
+        {
+            <article class="surface"><p class="eyebrow">Plan özelliği</p><h2>Ekip daveti mevcut planınızda kapalı.</h2><p>Mevcut üyelik verileri korunur; yeni davet ve rol yükseltme için ekip özelliği olan plana geçin.</p><a class="button button--ghost" href="/uygulama/abonelik">Planları incele</a></article>
+        }
+
+        @if (overview.PendingInvitations.Count > 0)
+        {
+            <article class="surface surface--wide"><div class="surface-head"><div><h2>Bekleyen davetler</h2><p>Kota hesabına kabul edilmemiş geçerli davetler de dahildir.</p></div></div><div class="settings-list">@foreach (var invite in overview.PendingInvitations) { <div class="settings-row"><div><h3>@invite.Email</h3><p>@RoleLabel(invite.Role) · @invite.ExpiresAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm") tarihine kadar</p></div>@if (overview.CanManage) { <button class="mini-action mini-action--danger" type="button" @onclick="() => CancelAsync(invite.Id)" disabled="@busy">İptal et</button> }</div> }</div></article>
+        }
+    </div>
+}
+
+@if (message is not null) { <div class="studio-message" data-success="@success.ToString().ToLowerInvariant()" role="status">@message</div> }
+
+@code {
+    private WorkspaceExecutionContext? execution;
+    private TeamOverview? overview;
+    private string inviteEmail = string.Empty;
+    private WorkspaceRole inviteRole = WorkspaceRole.Analyst;
+    private string? inviteUrl, message;
+    private bool busy, success, emailDelivered;
+
+    protected override async Task OnInitializedAsync()
+    {
+        execution = await WorkspaceContext.RequireAsync();
+        overview = await Teams.GetAsync(execution.WorkspaceId, execution.UserId);
+    }
+
+    private async Task InviteAsync() => await RunAsync(async () =>
+    {
+        var recipient = inviteEmail;
+        var result = await Teams.InviteAsync(execution!.WorkspaceId, execution.UserId, recipient, inviteRole);
+        inviteUrl = Navigation.ToAbsoluteUri($"/ekip-katil?token={Uri.EscapeDataString(result.Token)}").ToString();
+        var delivery = await InvitationEmails.SendAsync(new(recipient, execution.WorkspaceName, inviteRole, inviteUrl, result.ExpiresAt));
+        emailDelivered = delivery.Delivered;
+        inviteEmail = string.Empty;
+        message = delivery.Message;
+    });
+
+    private async Task ChangeRoleAsync(TeamMemberSummary member, ChangeEventArgs args)
+    {
+        if (!Enum.TryParse<WorkspaceRole>(args.Value?.ToString(), out var role)) return;
+        await RunAsync(async () => { await Teams.ChangeRoleAsync(execution!.WorkspaceId, execution.UserId, member.MembershipId, role); message = "Üye rolü güncellendi."; });
+    }
+    private async Task RemoveAsync(TeamMemberSummary member) => await RunAsync(async () => { await Teams.RemoveAsync(execution!.WorkspaceId, execution.UserId, member.MembershipId); message = "Üye workspace erişiminden çıkarıldı."; });
+    private async Task CancelAsync(Guid id) => await RunAsync(async () => { await Teams.CancelInvitationAsync(execution!.WorkspaceId, execution.UserId, id); message = "Davet iptal edildi."; });
+    private async Task RunAsync(Func<Task> action)
+    {
+        busy = true; message = null; inviteUrl = null;
+        try { await action(); overview = await Teams.GetAsync(execution!.WorkspaceId, execution.UserId); success = true; }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Ekip işlemi tamamlanamadı. WorkspaceId: {WorkspaceId}", execution?.WorkspaceId);
+            success = false;
+            message = "Ekip işlemi tamamlanamadı. E-posta, rol, plan hakkı ve üye sınırını kontrol edip tekrar deneyin.";
+        }
+        finally { busy = false; }
+    }
+    private static string RoleLabel(WorkspaceRole role) => role switch { WorkspaceRole.Owner => "Sahip", WorkspaceRole.Admin => "Yönetici", WorkspaceRole.Analyst => "Analist", WorkspaceRole.Viewer => "İzleyici", _ => role.ToString() };
+}

@@ -1,0 +1,28 @@
+@page "/akis-dogrulama"
+@layout Alpheon.Web.Components.Layout.AppLayout
+@using Alpheon.Contracts
+@using Alpheon.Web.Components
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Web
+@inject IWebHostEnvironment Environment
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<PageTitle>Alım–satım akışı doğrulaması · Alpheon</PageTitle>
+<h1>Alım–satım akışı doğrulaması</h1>
+<p>Kaydedilmiş gerçek Binance SOLUSDT işlem paketleri · 5 saniye · USDT · Başlangıç ve son dilim kısmi.</p>
+@if (snapshot is not null)
+{
+    <p>@snapshot.Events kaynak paketi · @snapshot.Flow.Count dilim · Yeniden açılmış kayıt</p>
+    <MarketChart DrawingContext="flow-evidence" Symbol="SOLUSDT" Asset="USDT" Candles="snapshot.Candles" Flow="snapshot.Flow" EvidenceDiagnostics="true" />
+}
+else { <p role="alert">Akış doğrulama kaydı bulunamadı. Önce Alpheon.FlowVerify aracını çalıştırın.</p> }
+
+@code {
+    private MarketFlowSnapshot? snapshot;
+    protected override void OnInitialized()
+    {
+        var path = Path.GetFullPath(Path.Combine(Environment.ContentRootPath, "../../.playwright-mcp/market-flow-evidence/recorded-snapshot.json"));
+        try { snapshot = JsonSerializer.Deserialize<MarketFlowSnapshot>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
+        catch (Exception ex) when (ex is IOException or JsonException) { }
+    }
+}

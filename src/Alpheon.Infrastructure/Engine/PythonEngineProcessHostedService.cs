@@ -158,9 +158,17 @@ public sealed class PythonEngineProcessHostedService(
         startInfo.ArgumentList.Add(new Uri(settings.BaseUrl).Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add("--restart-delay");
         startInfo.ArgumentList.Add(Math.Clamp(settings.RestartDelaySeconds, 3, 300).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (Guid.TryParse(settings.WorkspaceId, out var workspaceId))
+        {
+            startInfo.ArgumentList.Add("--workspace-id");
+            startInfo.ArgumentList.Add(workspaceId.ToString("D"));
+        }
         if (settings.SuperviseWorker)
             startInfo.ArgumentList.Add("--supervise");
         startInfo.Environment["ALPHEON_INTERNAL_API_KEY"] = settings.ApiKey;
+        startInfo.Environment.Remove("ALPHEON_TELEGRAM_BOT_TOKEN");
+        startInfo.Environment.Remove("ALPHEON_TELEGRAM_CHAT_ID");
+        startInfo.Environment["ALPHEON_NOTIFICATION_OUTBOX_ONLY"] = "1";
         startInfo.Environment["PYTHONUNBUFFERED"] = "1";
         return startInfo;
     }

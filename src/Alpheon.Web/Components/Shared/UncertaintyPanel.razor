@@ -1,0 +1,36 @@
+@inject IUncertaintyService Uncertainty
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<UncertaintyPanel> Logger
+@implements IDisposable
+<article class="surface uncertainty-panel" aria-labelledby="uncertainty-title">
+    <div class="surface-head"><div><h2 id="uncertainty-title">Sonuçların belirsizlik aralığı</h2><p>Kayıtlı gözlem bloklarını yeniden örnekleyerek getiri ve gerileme dağılımını inceleyin.</p></div></div>
+    @if (!CanAnalyze) { <p>Doğrulanmış işlem ve equity kanıtı için Profesyonel rapor hakkı gerekir.</p> }
+    else if (Runs.Count == 0) { <div class="empty-state">Başarılı bir backtest koşusu gerekir.</div> }
+    else
+    {
+        <div class="uncertainty-inputs"><label>Belirsizlik backtest koşusu<select @bind="runId" @bind:after="Clear" disabled="@busy"><option value="@Guid.Empty">Backtest seçin</option>@foreach (var run in Runs) { <option value="@run.Id">@run.StartAt.ToString("dd'/'MM'/'yyyy") – @run.EndAt.ToString("dd'/'MM'/'yyyy") · @run.Id.ToString("N")[..8]</option> }</select></label><label>Senaryo sayısı<select @bind="count" @bind:after="Clear" disabled="@busy"><option value="100">100</option><option value="1000">1.000</option><option value="5000">5.000</option></select></label><label>Blok uzunluğu (gözlem)<select @bind="block" @bind:after="Clear" disabled="@busy"><option value="5">5</option><option value="10">10</option><option value="20">20</option></select></label><label>Tekrarlama seed’i<input type="number" min="0" max="2147483647" @bind="seed" @bind:after="Clear" disabled="@busy" /></label><label>Gerileme eşiği (%)<input type="number" min="0.1" max="100" step="0.1" @bind="limit" @bind:after="Clear" disabled="@busy" /></label><label>Ek maliyet / kapanan pozisyon<input type="number" min="0" step="0.01" @bind="cost" @bind:after="Clear" disabled="@busy" /></label></div>
+        <p class="uncertainty-help">Ek maliyet, seçili koşunun settlement varlığı cinsindedir. Net PnL mevcut komisyon ve funding’i zaten içerir. Blok uzunluğu ardışık gözlem bağımlılığını korur; farklı bloklarla sonucun duyarlılığını inceleyin.</p>
+        <div class="workspace-actions"><button class="button" @onclick="Analyze" disabled="@(busy || runId == Guid.Empty || seed < 0 || limit <= 0 || limit > 100 || cost < 0)">@(busy ? "Kanıt ve senaryolar hazırlanıyor…" : "Belirsizliği hesapla")</button>@if (busy) { <button class="button button--ghost" @onclick="Cancel">İptal</button> }</div>
+        @if (error is not null) { <div class="error-banner" role="alert">@error</div> }
+        @if (report is not null) { <UncertaintyResults Report="report" /> }
+    }
+</article>
+@code {
+    [Parameter] public IReadOnlyList<BacktestSummary> Backtests { get; set; } = [];
+    [Parameter] public bool CanAnalyze { get; set; }
+    private IReadOnlyList<BacktestSummary> Runs => Backtests.Where(x => x.State == BacktestState.Succeeded).ToArray();
+    private Guid runId; private int count = 1000, block = 5, seed = 42; private decimal limit = 20, cost;
+    private bool busy; private string? error; private UncertaintyReport? report; private CancellationTokenSource? operation;
+    private void Clear() { report = null; error = null; }
+    private void Cancel() => operation?.Cancel();
+    private async Task Analyze()
+    {
+        Clear(); busy = true; operation?.Dispose(); operation = new();
+        try { var c = await WorkspaceContext.RequireAsync(); report = await Uncertainty.AnalyzeAsync(c.WorkspaceId, c.UserId, new(runId, count, block, seed, limit, cost), operation.Token); }
+        catch (OperationCanceledException) { error = "Hesaplama iptal edildi."; }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException) { error = ex.Message; }
+        catch (Exception ex) { Logger.LogWarning(ex, "Belirsizlik kanıtı doğrulanamadı."); error = "Backtest kanıtı doğrulanamadı. Saklama süresi, CSV hash’i, strateji sürümü ve muhasebe toplamlarını kontrol edin."; }
+        finally { busy = false; }
+    }
+    public void Dispose() { operation?.Cancel(); operation?.Dispose(); }
+}

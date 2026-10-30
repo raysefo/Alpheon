@@ -1,9 +1,262 @@
 @page "/uygulama/raporlar"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
-@inject IEngineClient Engine
+@using System.Text.Json
+@using Alpheon.Web.Components.Shared
+@inject IStrategyOperationsService Operations
+@inject ITestnetExecutionService TestnetExecution
+@inject IEntitlementService Entitlements
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<Reports> Logger
+
 <PageTitle>Alpheon — Rapor merkezi</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Rapor merkezi</p><h1>Karar bağlamını sonuçlarla birlikte koru.</h1><p>Veri aralığı, strateji sürümü ve maliyet varsayımı olmadan hiçbir rapor tamamlanmış sayılmaz.</p></div></div>
-<div class="workspace-grid"><article class="surface surface--wide"><div class="surface-head"><div><h2>Son strateji karşılaştırması</h2><p>@(comparison?.Available==true?"Aynı-kesit raporu hazır":"Henüz oluşturulmadı")</p></div><a class="button button--ghost" href="/uygulama/strateji">Aç</a></div><div class="settings-list"><div class="settings-row"><div><h3>Veri aralığı</h3><p>Nokta-zaman evreniyle üç yıl</p></div><strong>1H + 4H</strong></div><div class="settings-row"><div><h3>Üretim bağlamı</h3><p>Config, maliyet ve sürüm raporla birlikte</p></div><span class="badge badge--good">İzlenebilir</span></div></div></article><article class="surface"><div class="surface-head"><div><h2>Canlıya geçiş</h2><p>Otomatik olarak kapalı</p></div></div><div class="gate-list"><div class="gate-row"><span>Üç yıllık backtest</span><span class="gate-icon" data-pass="false"></span></div><div class="gate-row"><span>90 gün paper</span><span class="gate-icon" data-pass="false"></span></div><div class="gate-row"><span>14 gün testnet</span><span class="gate-icon" data-pass="false"></span></div></div></article><article class="surface"><div class="surface-head"><div><h2>Readiness</h2><p>Son otomatik değerlendirme</p></div></div><div class="empty-state"><div><strong>@(readiness?.Ready==true?"Kapılar tamam":"Henüz hazır değil")</strong>Gerçek emir gateway’i bu uygulamada devre dışıdır.</div></div></article></div>
-@code { private StrategyComparisonDto? comparison;private ReadinessDto? readiness;protected override async Task OnInitializedAsync(){var a=Engine.GetStrategyComparisonAsync();var b=Engine.GetReadinessAsync();await Task.WhenAll(a,b);comparison=await a;readiness=await b;} }
+
+<section aria-labelledby="reports-title">
+    <div class="workspace-head">
+        <div><h1 id="reports-title">Raporlar</h1><p>Stratejilerinin geçmiş test sonuçlarını ve sanal denemelerini incele.</p></div>
+        <div class="workspace-actions"><a class="button button--ghost" href="/uygulama/strateji">Yeni test oluştur</a><button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">Yenile</button></div>
+    </div>
+
+    @if (loading)
+    {
+        <div class="empty-state"><strong>Raporlar hazırlanıyor</strong>Test sonuçların ve sanal denemelerin yükleniyor.</div>
+    }
+    else if (error is not null)
+    {
+        <div class="error-banner" role="alert">@error</div>
+    }
+    else
+    {
+        <div class="report-kpis" aria-label="Rapor özeti">
+            <article><span>Tamamlanan test</span><strong>@SucceededRuns.Count</strong><small>@backtests.Count testten</small></article>
+            <article><span>Kontrolleri geçen test</span><strong>@SucceededRuns.Count(HasPassedGates)</strong><small>Risk kontrollerinin hepsi geçti</small></article>
+            <article><span>Çalışan sanal deneme</span><strong>@ActiveDeployments.Count</strong><small>@deployments.Count denemeden</small></article>
+        </div>
+
+        <article class="surface recent-runs">
+            <div class="surface-head"><div><h2>Test sonuçların</h2><p>Her test, kaydettiğin bir strateji sürümünün geçmiş fiyatlardaki sonucudur.</p></div><span class="badge">@backtests.Count test</span></div>
+            <div class="run-table" role="table" aria-label="Geçmiş veri test sonuçları">
+                @foreach (var run in backtests.Take(12))
+                {
+                    <div role="row">
+                        <span role="cell"><strong>@StateLabel(run.State)</strong><small>@run.StartAt.ToLocalTime().ToString("dd'/'MM'/'yyyy") – @run.EndAt.ToLocalTime().ToString("dd'/'MM'/'yyyy")</small></span>
+                        <span role="cell"><small>Net kazanç / kayıp</small><strong>@Metric(run, "net_pnl") @run.SettlementAsset</strong></span>
+                        <span role="cell"><small>İşlem sayısı</small><strong>@Metric(run, "trades")</strong></span>
+                        <span role="cell">
+                            @if (run.State == BacktestState.Succeeded)
+                            {
+                                <strong>@(HasPassedGates(run) ? "Test kontrolleri geçti" : "Risk kontrollerini incele")</strong>
+                                @if (canExport && BacktestArtifactRetentionPolicy.IsAvailable(run.ArtifactRetainUntil, run.ArtifactsDeletedAt, DateTimeOffset.UtcNow)) { <a href="@PdfReportLink(run.Id)">Ayrıntılı PDF raporu</a> }
+                            }
+                            else if (run.State == BacktestState.Failed) { <a href="/uygulama/strateji">Stratejiden hata nedenini incele</a> }
+                            else { <small>Son durumu görmek için sayfayı yenile.</small> }
+                        </span>
+                    </div>
+                }
+                @if (backtests.Count == 0) { <div class="empty-state"><div><strong>Henüz test sonucu yok.</strong><p>Bir strateji hazırla ve geçmiş verilerle test et. İlk sonuç burada görünecek.</p><a class="button" href="/uygulama/strateji">İlk stratejini oluştur</a></div></div> }
+            </div>
+            <p class="page-intro">Geçmişte elde edilen kazanç gelecekte kazanç garantisi değildir. Sonuçları işlem sayısı, kayıplar ve maliyetlerle birlikte değerlendir.</p>
+        </article>
+        <article class="surface recent-trials">
+            <div class="surface-head"><div><h2>Sanal denemelerin</h2><p>Stratejin gerçek para kullanmadan güncel fiyatlarla çalışır.</p></div><span class="badge">@deployments.Count deneme</span></div>
+            <div class="deployment-report-list">
+                @foreach (var item in deployments.Take(6))
+                {
+                    <div><strong>@item.Name</strong><span>@ModeLabel(item.Mode) · @StateLabel(item.State)</span><small>@item.SettlementAsset@(item.StartedAt is null ? "" : $" · {item.StartedAt.Value.ToLocalTime():dd'/'MM'/'yyyy HH:mm}")@ReconciliationLabel(item)</small></div>
+                }
+                @if (deployments.Count == 0) { <div class="empty-state"><div><strong>Henüz sanal deneme yok.</strong><p>Testi başarılı olan bir stratejiyi sanal paranla deneyebilirsin.</p><a class="button button--ghost" href="/uygulama/baslangic">Sanal denemeye git</a></div></div> }
+            </div>
+        </article>
+        <h2 class="reports-section-title">İleri inceleme <span>İhtiyaç duyduğunda aç</span></h2>
+        <details class="progressive-panel"><summary>Strateji sürümlerini karşılaştır ve gerçek işleme geçiş koşullarını gör</summary><div class="progressive-panel__body">
+        <div class="reports-grid">
+            <article class="surface reports-main">
+                <div class="surface-head"><div><h2>Karşılaştırmalı sonuçlar</h2><p>Aynı tarih aralığı ve veri kesitindeki sürümler</p></div><span class="badge">@ComparisonGroups.Count grup</span></div>
+                @if (ComparisonGroups.Count == 0)
+                {
+                    <div class="empty-state"><strong>Henüz karşılaştırma yok</strong>Strateji laboratuvarında iki veya üç sürüm seçerek aynı-kesit backtest başlatın.<a href="/uygulama/strateji">Strateji sayfasına git →</a></div>
+                }
+                else
+                {
+                    <div class="comparison-report-list">
+                        @foreach (var group in ComparisonGroups.Take(5))
+                        {
+                            var sameData = group.Runs.All(x => x.State == BacktestState.Succeeded) && group.Runs.Select(x => x.DataHash).Distinct(StringComparer.Ordinal).Count() == 1 && group.Runs.All(x => x.DataHash != "pending");
+                            var evidence = BacktestEvidenceAssessor.Assess(group.Runs);
+                            <section class="comparison-report">
+                                <div class="comparison-report__head"><div><strong>@group.Runs.First().StartAt.ToLocalTime().ToString("dd'/'MM'/'yyyy") – @group.Runs.First().EndAt.ToLocalTime().ToString("dd'/'MM'/'yyyy")</strong><span>@group.Runs.Count sürüm · @ShortHash(group.Id)</span></div><span class="badge @(sameData ? "badge--good" : "badge--bad")">@(sameData ? "Aynı veri doğrulandı" : "Doğrulama bekliyor")</span></div>
+                                <details class="cost-drilldown" open="@(evidence.Risk == BacktestEvidenceRisk.High)">
+                                    <summary><span><strong>@evidence.Title</strong><small>@evidence.Summary</small></span><b data-pass="@evidence.IsDecisionReady.ToString().ToLowerInvariant()">Kanıtı incele</b></summary>
+                                    <div class="gate-list" aria-label="Backtest güvenilirlik kontrolleri">
+                                        @foreach (var check in evidence.Checks)
+                                        {
+                                            <div class="gate-row"><span><strong>@check.Label</strong><small>@check.Detail</small></span><span class="gate-icon" data-pass="@check.Passed.ToString().ToLowerInvariant()"></span></div>
+                                        }
+                                    </div>
+                                </details>
+                                <div class="comparison-report__runs">
+                                    @foreach (var run in group.Runs)
+                                    {
+                                        var costs = CostBreakdown(run);
+                                        var artifactsAvailable = BacktestArtifactRetentionPolicy.IsAvailable(run.ArtifactRetainUntil, run.ArtifactsDeletedAt, DateTimeOffset.UtcNow);
+                                        <div>
+                                            <strong>@StateLabel(run.State)</strong><span>Brüt PnL <b>@Metric(run, "gross_pnl_before_costs") @run.SettlementAsset</b></span><span>Komisyon <b>@Metric(run, "fees") @run.SettlementAsset</b></span><span>Funding <b>@Metric(run, "funding") @run.SettlementAsset</b></span><span>Spread/slippage <b>@Metric(run, "execution_costs") @run.SettlementAsset</b></span><span>Net PnL <b>@Metric(run, "net_pnl") @run.SettlementAsset</b></span><span>Profit factor <b>@Metric(run, "profit_factor")</b> · İşlem <b>@Metric(run, "trades")</b></span>
+                                            @if (costs is not null)
+                                            {
+                                                <details class="cost-drilldown">
+                                                    <summary><span>Maliyet kırılımı</span><b data-pass="@costs.IsReconciled.ToString().ToLowerInvariant()">@(costs.IsReconciled ? "Muhasebe tutarlı" : "Farkı incele")</b></summary>
+                                                    <div class="cost-equation" aria-label="Brütten nete maliyet hesabı">
+                                                        <div><span>Brüt</span><strong>@Money(costs.GrossPnlBeforeCosts) @run.SettlementAsset</strong></div>
+                                                        <div><span>− Komisyon</span><strong>@Money(costs.Fees)</strong></div>
+                                                        <div><span>@(costs.FundingIsCredit ? "+ Funding kredisi" : "− Funding")</span><strong>@Money(Math.Abs(costs.Funding))</strong></div>
+                                                        <div><span>− Spread/kayma</span><strong>@Money(costs.ExecutionCosts)</strong></div>
+                                                        <div><span>= Portföy MTM net</span><strong>@Money(costs.PortfolioNetPnl) @run.SettlementAsset</strong></div>
+                                                    </div>
+                                                    <p>Toplam net sürtünme: <b>@Money(costs.TotalFriction) @run.SettlementAsset</b>@(costs.FrictionToGrossPercent is null ? "" : $" · brüt sonucun %{costs.FrictionToGrossPercent.Value.ToString("0.##", TrCulture)}'i")</p>
+                                                    @if (!costs.IsReconciled) { <p class="cost-warning">Hesaplanan net ile raporlanan portföy neti arasında @Money(costs.AccountingDifference) @run.SettlementAsset fark var. Artefakt doğrulanmadan bu sonucu karar için kullanmayın.</p> }
+                                                </details>
+                                            }
+                                            @if (canExport && artifactsAvailable)
+                                            {
+                                                <nav class="artifact-links" aria-label="Backtest kanıtlarını indir">
+                                                    <a class="artifact-link--primary" href='@PdfReportLink(run.Id)'>PDF kanıt raporu</a>
+                                                    <a href='@ArtifactLink(run.Id, "result.json")'>Sonuç JSON</a>
+                                                    <a href='@ArtifactLink(run.Id, "trades.csv")'>İşlemler CSV</a>
+                                                    <a href='@ArtifactLink(run.Id, "equity.csv")'>Equity CSV</a>
+                                                    <a href='@ArtifactLink(run.Id, "signals.csv")'>Sinyaller CSV</a>
+                                                    <a href='@ArtifactLink(run.Id, "holdout-trades.csv")'>Holdout işlemleri</a>
+                                                    <a href='@ArtifactLink(run.Id, "holdout-equity.csv")'>Holdout equity</a>
+                                                    <a href='@ArtifactLink(run.Id, "holdout-signals.csv")'>Holdout sinyalleri</a>
+                                                </nav>
+                                            }
+                                            else if (canExport)
+                                            {
+                                                <nav class="artifact-links" aria-label="Backtest raporunu indir">
+                                                    <a class="artifact-link--primary" href='@PdfReportLink(run.Id)'>PDF kanıt raporu</a>
+                                                </nav>
+                                                <small class="artifact-plan-note">Ham dosyaların saklama süresi doldu; PDF korunan özet ve hash kanıtlarından yeniden üretilir.</small>
+                                            }
+                                            else if (!artifactsAvailable)
+                                            {
+                                                <small class="artifact-plan-note">Artefakt saklama süresi doldu; sonuç özeti ve kanıt hashleri korunuyor.</small>
+                                            }
+                                            else
+                                            {
+                                                <small class="artifact-plan-note">Doğrulanmış PDF/CSV/JSON dışa aktarma Profesyonel planda açılır.</small>
+                                            }
+                                            <small>veri @ShortHash(run.DataHash) · trade @ShortHash(run.TradeLedgerHash) · sinyal @ShortHash(run.SignalLedgerHash)@(run.ArtifactRetainUntil is null ? "" : $" · dosyalar {run.ArtifactRetainUntil.Value.ToLocalTime():dd'/'MM'/'yyyy} tarihine kadar")</small>
+                                        </div>
+                                    }
+                                </div>
+                            </section>
+                        }
+                    </div>
+                }
+            </article>
+
+            <aside class="reports-side">
+                <article class="surface">
+                    <div class="surface-head"><div><h2>Gerçek işlemlere geçiş koşulları</h2><p>Gerçek emir gönderimi şu an kapalı</p></div></div>
+                    <div class="gate-list">
+                        <div class="gate-row"><span>Kontrolleri geçen, doğrulanmış bir geçmiş test</span><span class="gate-icon" data-pass="@SucceededRuns.Any(HasPassedGates)"></span></div>
+                        <div class="gate-row"><span>90 gün kesintisiz sanal deneme ve en az 30 kapanmış işlem</span><span class="gate-icon" data-pass="@HasPaperEvidence"></span></div>
+                        <div class="gate-row"><span>Borsa test hesabında 14 gün farksız çalışma</span><span class="gate-icon" data-pass="@HasTestnetEvidence"></span></div>
+                        <div class="gate-row"><span>Hukuk ve operasyon onayı</span><span class="gate-icon" data-pass="false"></span></div>
+                    </div>
+                    <p class="gate-note">Hiçbir abonelik planı bu koşulları atlayamaz. Borsa test hesabı gerçek para kullanmaz.</p>
+                </article>
+
+            </aside>
+        </div>
+
+        </div></details>
+        <details class="progressive-panel"><summary>Gelişmiş analiz — test ile denemeyi karşılaştır, belirsizliği incele</summary><div class="progressive-panel__body">
+        <DriftAnalysisPanel Backtests="backtests" Deployments="deployments" CanAnalyze="canExport" />
+        <UncertaintyPanel Backtests="backtests" CanAnalyze="canExport" />
+
+        </div></details>
+
+    }
+</section>
+
+@code {
+    private static readonly System.Globalization.CultureInfo TrCulture = System.Globalization.CultureInfo.GetCultureInfo("tr-TR");
+    private IReadOnlyList<BacktestSummary> backtests = [];
+    private IReadOnlyList<DeploymentSummary> deployments = [];
+    private IReadOnlyList<TestnetExecutionSummary> testnetSummaries = [];
+    private bool loading = true;
+    private bool canExport;
+    private string? error;
+
+    private IReadOnlyList<BacktestSummary> SucceededRuns => backtests.Where(x => x.State == BacktestState.Succeeded).ToList();
+    private IReadOnlyList<DeploymentSummary> ActiveDeployments => deployments.Where(x => x.Mode == DeploymentMode.Paper && x.State is DeploymentState.Ready or DeploymentState.Starting or DeploymentState.Running or DeploymentState.Paused).ToList();
+    private bool HasPaperEvidence => deployments.Any(deployment => deployment.Mode == DeploymentMode.Paper && deployment.State == DeploymentState.Running &&
+        TestnetPromotionPolicy.HasMinimumPaperEvidence(deployment.StartedAt, deployment.ClosedTradeCount, DateTimeOffset.UtcNow));
+    private bool HasTestnetEvidence => deployments.Any(deployment => deployment.Mode == DeploymentMode.Testnet && deployment.State == DeploymentState.Running &&
+        testnetSummaries.Any(summary => summary.DeploymentId == deployment.Id && TestnetPromotionPolicy.HasMinimumCleanTestnetEvidence(
+            summary.CleanEvidenceStartedAt, summary.LastReconciledAt, summary.FilledIntents, summary.DifferenceCount, DateTimeOffset.UtcNow)));
+    private IReadOnlyList<ComparisonReportGroup> ComparisonGroups => backtests.Where(x => x.ComparisonGroupId is not null).GroupBy(x => x.ComparisonGroupId!.Value).Select(x => new ComparisonReportGroup(x.Key, x.OrderBy(y => y.QueuedAt).ToList())).OrderByDescending(x => x.Runs.Max(y => y.QueuedAt)).ToList();
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true; error = null;
+        try
+        {
+            var context = await WorkspaceContext.RequireAsync();
+            var backtestTask = Operations.ListBacktestsAsync(context.WorkspaceId, context.UserId);
+            var deploymentTask = Operations.ListDeploymentsAsync(context.WorkspaceId, context.UserId);
+            var testnetTask = TestnetExecution.ListAsync(context.WorkspaceId, context.UserId);
+            var exportTask = Entitlements.HasFeatureAsync(context.WorkspaceId, PlanFeature.PriorityReports);
+            await Task.WhenAll(backtestTask, deploymentTask, testnetTask, exportTask);
+            backtests = await backtestTask;
+            deployments = await deploymentTask;
+            testnetSummaries = await testnetTask;
+            canExport = await exportTask;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Rapor merkezi yüklenemedi.");
+            error = "Raporlar şu anda yüklenemedi. Lütfen yeniden deneyin.";
+        }
+        finally { loading = false; }
+    }
+
+    private static bool HasPassedGates(BacktestSummary run)
+    {
+        return BacktestGatePolicy.AllPassed(run.GateResultsJson);
+    }
+
+    private static string Metric(BacktestSummary run, string key)
+    {
+        if (string.IsNullOrWhiteSpace(run.MetricsJson)) return "—";
+        try
+        {
+            using var document = JsonDocument.Parse(run.MetricsJson);
+            if (!document.RootElement.TryGetProperty(key, out var value)) return "—";
+            return value.ValueKind == JsonValueKind.Number ? value.GetRawText() : value.ToString();
+        }
+        catch (JsonException) { return "—"; }
+    }
+
+    private static BacktestCostBreakdown? CostBreakdown(BacktestSummary run) =>
+        BacktestCostBreakdownParser.TryParse(run.MetricsJson, out var breakdown) ? breakdown : null;
+    private static string Money(decimal value) => value.ToString("N2", TrCulture);
+    private static string ArtifactLink(Guid runId, string fileName) => $"/api/backtests/{runId:D}/artifacts/{fileName}";
+    private static string PdfReportLink(Guid runId) => $"/api/backtests/{runId:D}/report.pdf";
+
+    private static string StateLabel(BacktestState state) => state switch { BacktestState.Queued => "Kuyrukta", BacktestState.Running => "Çalışıyor", BacktestState.Succeeded => "Başarılı", BacktestState.Failed => "Başarısız", BacktestState.Cancelled => "İptal", _ => state.ToString() };
+    private static string StateLabel(DeploymentState state) => TradingPresentation.Deployment(state);
+    private static string ModeLabel(DeploymentMode mode) => mode switch { DeploymentMode.Paper => "Sanal deneme", DeploymentMode.Testnet => "Borsa test hesabı", DeploymentMode.Live => "Canlı", _ => mode.ToString() };
+    private string ReconciliationLabel(DeploymentSummary deployment)
+    {
+        if (deployment.Mode != DeploymentMode.Testnet) return string.Empty;
+        var summary = testnetSummaries.FirstOrDefault(x => x.DeploymentId == deployment.Id);
+        return summary is null ? " · Borsa kontrolü bekleniyor" : $" · {summary.FilledIntents} emir gerçekleşti · {summary.DifferenceCount} fark";
+    }
+    private static string ShortHash(Guid value) => value.ToString("N")[..8];
+    private static string ShortHash(string? value) => string.IsNullOrWhiteSpace(value) || value == "pending" ? "bekliyor" : value[..Math.Min(8, value.Length)];
+    private sealed record ComparisonReportGroup(Guid Id, IReadOnlyList<BacktestSummary> Runs);
+}

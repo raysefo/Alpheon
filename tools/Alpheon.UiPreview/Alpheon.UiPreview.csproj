@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><DisableBuildCompression>true</DisableBuildCompression></PropertyGroup>
+  <!-- Consume the already-built real components without importing a second web-host asset graph. -->
+  <ItemGroup>
+    <Reference Include="Alpheon.Web"><HintPath>../../src/Alpheon.Web/bin/$(Configuration)/net10.0/Alpheon.Web.dll</HintPath></Reference>
+    <Reference Include="Alpheon.Application"><HintPath>../../src/Alpheon.Application/bin/$(Configuration)/net10.0/Alpheon.Application.dll</HintPath></Reference>
+    <Reference Include="Alpheon.Domain"><HintPath>../../src/Alpheon.Domain/bin/$(Configuration)/net10.0/Alpheon.Domain.dll</HintPath></Reference>
+    <Reference Include="Alpheon.Contracts"><HintPath>../../src/Alpheon.Contracts/bin/$(Configuration)/net10.0/Alpheon.Contracts.dll</HintPath></Reference>
+    <Reference Include="Alpheon.Infrastructure"><HintPath>../../src/Alpheon.Infrastructure/bin/$(Configuration)/net10.0/Alpheon.Infrastructure.dll</HintPath></Reference>
+    <Reference Include="Microsoft.EntityFrameworkCore"><HintPath>../../src/Alpheon.Web/bin/$(Configuration)/net10.0/Microsoft.EntityFrameworkCore.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

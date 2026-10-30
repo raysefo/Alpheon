@@ -1,9 +1,94 @@
 @page "/uygulama/coin-evreni"
 @layout AppLayout
-@rendermode InteractiveServer
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
 @attribute [Authorize]
 @inject IEngineClient Engine
-<PageTitle>Alpheon — Coin evreni</PageTitle>
-<div class="workspace-head"><div><p class="eyebrow">Coin evreni</p><h1>Likiditesi bugün doğrulanan coinler.</h1><p>Bugünün kazananları geçmişe taşınmaz; yeni ve eksik sözleşmeler otomatik dışlanır.</p></div><span class="badge">@(snapshot?.Symbols.Count ?? 0) coin</span></div>
-<article class="surface"><div class="surface-head"><div><h2>Aktif USDT perpetual adayları</h2><p>Snapshot: @Formatters.DateTime(snapshot?.AsOf)</p></div></div><div class="coin-flow">@foreach(var symbol in snapshot?.Symbols ?? []){<span class="coin">@symbol</span>}@if(snapshot?.Symbols.Count is null or 0){<div class="empty-state"><div><strong>Evren snapshotı yok.</strong>Worker yeni sürümle çalıştığında burada oluşacak.</div></div>}</div></article>
-@code { private UniverseSnapshotDto? snapshot; protected override async Task OnInitializedAsync()=>snapshot=await Engine.GetUniverseAsync(); }
+@inject IInstrumentCatalogService Catalog
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<Universe> Logger
+
+<PageTitle>Alpheon — İşlem çiftleri</PageTitle>
+<div class="workspace-head"><div><h1>İşlem çiftleri</h1><p>Bir coinin hangi para birimiyle alınıp satılabildiğini bul. Stratejine coin eklemek için <a href="/uygulama/strateji">Strateji</a> sayfasını kullan.</p></div></div>
+
+<article class="surface catalog-card">
+    <div class="catalog-controls">
+        <label><span>Piyasa</span><select @bind="marketType"><option value="Spot">Normal alım–satım</option><option value="Perpetual">Vadeli işlemler</option></select></label>
+        <label><span>İşlem para birimi</span><input @bind="quoteAsset" list="catalog-quotes" placeholder="TRY, USDC, USDT…" /><datalist id="catalog-quotes"><option value="TRY"></option><option value="USDC"></option><option value="FDUSD"></option><option value="BTC"></option><option value="ETH"></option><option value="USDT"></option></datalist></label>
+        <label><span>Coin ara</span><input @bind="search" placeholder="BTC, ETH, SOL…" /></label>
+        <button class="button" type="button" @onclick="SearchAsync" disabled="@loading">@(loading ? "Aranıyor…" : "Çiftleri getir")</button>
+    </div>
+    @if (message is not null) { <div class="catalog-message" data-error="@hasError.ToString().ToLowerInvariant()">@message</div> }
+    <div class="catalog-list">
+        @foreach (var item in items)
+        {
+            <article>
+                <div class="pair-mark"><strong>@item.BaseAsset</strong><span>/@item.QuoteAsset</span></div>
+                <details class="pair-specifications"><summary>İşlem kuralları</summary><dl><div><dt>Piyasa</dt><dd>@(item.MarketType == MarketType.Spot ? "Normal" : "Vadeli")</dd></div><div><dt>Hesap para birimi</dt><dd>@item.SettlementAsset</dd></div><div><dt>En az işlem tutarı</dt><dd>@item.MinimumNotional</dd></div><div><dt>Miktar artış adımı</dt><dd>@item.StepSize</dd></div></dl></details>
+                <span class="verified-pill" data-active="@((item.Status == InstrumentStatus.Active).ToString().ToLowerInvariant())">@AvailabilityLabel(item.Status)</span>
+            </article>
+        }
+        @if (!loading && items.Count == 0) { <div class="empty-state"><div><strong>Bu filtreyle çift bulunamadı.</strong>Başka bir para birimi veya coin dene.</div></div> }
+    </div>
+</article>
+
+<article class="surface engine-universe"><div class="surface-head"><div><h2>Sanal denemenin takip ettiği coinler</h2><p>Son güncelleme: @Formatters.DateTime(snapshot?.AsOf)</p></div><span class="badge">@(snapshot?.Symbols.Count ?? 0)</span></div><div class="coin-flow">@foreach(var symbol in snapshot?.Symbols ?? []){<span class="coin">@symbol</span>}@if(snapshot?.Symbols.Count is null or 0){<div class="empty-state"><div><strong>Henüz takip edilen coin yok.</strong>Sanal deneme başladıktan sonra burada görünür.</div></div>}</div></article>
+
+@code {
+    private WorkspaceExecutionContext? execution;
+    private UniverseSnapshotDto? snapshot;
+    private IReadOnlyList<InstrumentCatalogItem> items = [];
+    private MarketType marketType = MarketType.Spot;
+    private string quoteAsset = "TRY", search = string.Empty;
+    private string? message;
+    private bool loading, hasError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        execution = await WorkspaceContext.RequireAsync();
+        snapshot = await Engine.GetUniverseAsync();
+        await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        if (execution is null) return;
+        loading = true; message = null; hasError = false;
+        try
+        {
+            items = await Catalog.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, quoteAsset, search, 60, includeUnavailable: true);
+            if (items.Count == 0)
+            {
+                message = "Liste yenileniyor. Birkaç saniye sonra yeniden dene.";
+                _ = RefreshCatalogAsync();
+            }
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Coin kataloğu aranamadı. WorkspaceId: {WorkspaceId}", execution.WorkspaceId);
+            hasError = true;
+            message = "İşlem çiftleri şu anda yüklenemedi. Seçimlerini kontrol edip yeniden dene.";
+        }
+        finally { loading = false; }
+    }
+
+    private async Task RefreshCatalogAsync()
+    {
+        try
+        {
+            await Catalog.RefreshBinanceAsync();
+            if (execution is null) return;
+            items = await Catalog.SearchAsync(execution.WorkspaceId, execution.UserId, marketType, quoteAsset, search, 60, includeUnavailable: true);
+            message = items.Count > 0 ? "Liste yenilendi." : "Seçilen filtreyle işlem çifti bulunamadı.";
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception exception) { Logger.LogWarning(exception, "Coin kataloğu arka planda yenilenemedi."); }
+    }
+
+    private static string AvailabilityLabel(InstrumentStatus status) => status switch
+    {
+        InstrumentStatus.Active => "İşleme açık",
+        InstrumentStatus.Suspended => "Geçici olarak durduruldu",
+        InstrumentStatus.Delisted => "Borsadan kaldırıldı",
+        _ => "Kullanılamıyor"
+    };
+}

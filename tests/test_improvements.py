@@ -6,11 +6,14 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pandas as pd
+import requests
 
 from alpheon_core import (
     BotHealth,
@@ -18,13 +21,16 @@ from alpheon_core import (
     SQLiteLedger,
     SignalEvaluation,
     StrategyConfig,
+    normalize_exchange_symbol,
     UniverseSnapshot,
     build_point_in_time_universe,
     prepare_symbol_frame,
 )
 from alpheon_operations import InstanceLock, TelegramNotifier
+from bot_dry_run import PaperTradingBot
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from dashboard import DashboardStore, PAGE_ROUTES, WEB_ROOT, make_handler
@@ -53,6 +59,74 @@ def candles(start: str, periods: int, frequency: str, base: float = 100.0, volum
 
 
 class MultiTimeframeTests(unittest.TestCase):
+    def test_strategy_config_accepts_non_usdt_settlement_and_normalizes_pairs(self) -> None:
+        config = StrategyConfig(
+            market_type="spot",
+            quote_asset="try",
+            settlement_asset="try",
+            benchmark_symbol="btc/try",
+            selected_instruments=("eth/try", "ETH-TRY", "btc_try"),
+            allowed_directions=("LONG",),
+        )
+
+        self.assertEqual(config.quote_asset, "TRY")
+        self.assertEqual(config.settlement_asset, "TRY")
+        self.assertEqual(config.benchmark_symbol, "BTCTRY")
+        self.assertEqual(config.selected_instruments, ("ETHTRY", "BTCTRY"))
+
+    def test_spot_configuration_rejects_short_direction(self) -> None:
+        with self.assertRaisesRegex(ValueError, "spot paper modunda SHORT"):
+            StrategyConfig(market_type="spot", quote_asset="TRY", settlement_asset="TRY")
+
+    def test_non_usdt_static_universe_requires_selected_instruments(self) -> None:
+        with self.assertRaisesRegex(ValueError, "USDT dışı statik evren için işlem çifti seçilmeli"):
+            StrategyConfig(
+                market_type="spot",
+                quote_asset="TRY",
+                settlement_asset="TRY",
+                allowed_directions=("LONG",),
+            )
+        self.assertEqual(StrategyConfig().selected_instruments, ())
+        self.assertEqual(
+            StrategyConfig(
+                market_type="spot",
+                quote_asset="TRY",
+                settlement_asset="TRY",
+                dynamic_universe=True,
+                allowed_directions=("LONG",),
+            ).selected_instruments,
+            (),
+        )
+
+    def test_strategy_rejects_mixed_quote_assets(self) -> None:
+        with self.assertRaisesRegex(ValueError, "aynı quote_asset"):
+            StrategyConfig(
+                market_type="spot",
+                quote_asset="TRY",
+                settlement_asset="TRY",
+                selected_instruments=("ETH/TRY", "BTC/USDC"),
+                allowed_directions=("LONG",),
+            )
+
+    def test_exchange_symbol_normalizer_has_no_usdt_suffix_assumption(self) -> None:
+        self.assertEqual(normalize_exchange_symbol("eth/usdc"), "ETHUSDC")
+
+    def test_spot_catalog_filters_requested_quote_asset(self) -> None:
+        class Provider(MarketDataProvider):
+            def _get_json(self, url, params):
+                self.requested_url = url
+                return {"symbols": [
+                    {"symbol": "BTCTRY", "status": "TRADING", "baseAsset": "BTC", "quoteAsset": "TRY"},
+                    {"symbol": "ETHUSDT", "status": "TRADING", "baseAsset": "ETH", "quoteAsset": "USDT"},
+                    {"symbol": "OLDTRY", "status": "BREAK", "baseAsset": "OLD", "quoteAsset": "TRY"},
+                ]}
+
+        provider = Provider(market_type="spot")
+        instruments = provider.fetch_active_instruments(quote_assets=("TRY",))
+
+        self.assertEqual([item["symbol"] for item in instruments], ["BTCTRY"])
+        self.assertEqual(provider.requested_url, provider.SPOT_EXCHANGE_INFO_URL)
+
     def test_delisted_symbol_does_not_truncate_shared_comparison_clock(self) -> None:
         stale = candles("2023-01-01", 8, "1h")
         active = candles("2023-01-01", 24, "1h")
@@ -132,14 +206,15 @@ class MultiTimeframeTests(unittest.TestCase):
         now = pd.Timestamp("2026-08-29T12:00:00Z")
 
         class Provider(MarketDataProvider):
-            def fetch_active_usdt_perpetuals(self):
+            def fetch_active_instruments(self, *, quote_assets=None):
                 return [
+                    {"symbol": "BTCUSDT", "onboardDate": int(pd.Timestamp("2020-01-01T00:00:00Z").timestamp() * 1000)},
                     {"symbol": "ETHUSDT", "onboardDate": int(pd.Timestamp("2020-01-01T00:00:00Z").timestamp() * 1000)},
                     {"symbol": "NEWUSDT", "onboardDate": int(pd.Timestamp("2026-08-20T00:00:00Z").timestamp() * 1000)},
                 ]
 
             def fetch_24h_quote_volumes(self):
-                return {"ETHUSDT": 10.0, "NEWUSDT": 1_000.0}
+                return {"BTCUSDT": 2_000.0, "ETHUSDT": 10.0, "NEWUSDT": 1_000.0}
 
             def fetch_klines(self, symbol, *, interval="4h", limit=500, end_time_ms=None):
                 self.assert_symbol = symbol
@@ -148,13 +223,50 @@ class MultiTimeframeTests(unittest.TestCase):
         snapshot = Provider().select_liquid_universe(top_n=20, lookback_days=30, now=now)
         self.assertEqual(snapshot.symbols, ("ETHUSDT",))
 
+        allowlisted = Provider().select_liquid_universe(
+            top_n=20,
+            lookback_days=30,
+            now=now,
+            allowed_symbols=("ETHUSDT",),
+        )
+        self.assertEqual(allowlisted.symbols, ("ETHUSDT",))
+
+        selected_btc = Provider().select_liquid_universe(
+            top_n=20,
+            lookback_days=30,
+            now=now,
+            quote_assets=("USDT",),
+            excluded_symbols=(),
+            allowed_symbols=("BTCUSDT",),
+        )
+        self.assertEqual(selected_btc.symbols, ("BTCUSDT",))
+
+    def test_denylist_must_be_inside_strategy_snapshot_and_filters_backtest_universe(self) -> None:
+        config = StrategyConfig(
+            selected_instruments=("ETHUSDT", "SOLUSDT"),
+            excluded_instruments=("SOLUSDT",),
+            signal_timeframe="1h",
+            universe_min_history_bars=2,
+            universe_lookback_days=1,
+        )
+        frame = candles("2026-01-01", 72, "1h", volume=100_000.0)
+        universe = build_point_in_time_universe({"ETHUSDT": frame, "SOLUSDT": frame}, config)
+        self.assertTrue(universe)
+        self.assertTrue(all("SOLUSDT" not in members for members in universe.values()))
+        with self.assertRaisesRegex(ValueError, "alt kümesi"):
+            StrategyConfig(selected_instruments=("ETHUSDT",), excluded_instruments=("SOLUSDT",))
+
 
 class OperationsTests(unittest.TestCase):
     def test_internal_api_requires_key_and_static_pages_are_not_served(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory) / "state.db"
-            sqlite3.connect(db).close()
-            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(DashboardStore(db), "a" * 24))
+            ledger = SQLiteLedger(db)
+            ledger.queue_notification("signal:ack", "new_signal", "Onaylanacak")
+            store = DashboardStore(db)
+            queued = store.query("/api/notifications", {"after_sequence": ["0"], "limit": ["10"]})[0]
+            ack_query = urlencode({"through_sequence": queued["outbox_sequence"]})
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store, "a" * 24))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{server.server_port}"
@@ -166,6 +278,51 @@ class OperationsTests(unittest.TestCase):
                     urlopen(base + "/")
                 self.assertEqual(old_page.exception.code, 404)
                 response = urlopen(Request(base + "/internal/v1/status", headers={"X-Alpheon-Internal-Key": "a" * 24}))
+                self.assertEqual(response.status, 200)
+                with self.assertRaises(HTTPError) as unauthorized_ack:
+                    urlopen(Request(
+                        base + "/internal/v1/notifications/ack?" + ack_query,
+                        method="POST",
+                    ))
+                self.assertEqual(unauthorized_ack.exception.code, 401)
+                response = urlopen(Request(
+                    base + "/internal/v1/notifications/ack?" + ack_query,
+                    headers={"X-Alpheon-Internal-Key": "a" * 24},
+                    method="POST",
+                ))
+                self.assertEqual(response.status, 200)
+                self.assertEqual(store.query("/api/notifications", {"after_sequence": ["0"], "limit": ["10"]}), [])
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_internal_api_rejects_cross_workspace_requests_when_bound(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "state.db"
+            sqlite3.connect(db).close()
+            workspace_id = "e9eb4a7a-c2bb-44d0-b8f1-149a3e787852"
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                make_handler(DashboardStore(db), "a" * 24, workspace_id=workspace_id),
+            )
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                common = {"X-Alpheon-Internal-Key": "a" * 24}
+                with self.assertRaises(HTTPError) as missing:
+                    urlopen(Request(base + "/internal/v1/status", headers=common))
+                self.assertEqual(missing.exception.code, 403)
+                with self.assertRaises(HTTPError) as wrong:
+                    urlopen(Request(base + "/internal/v1/status", headers={
+                        **common,
+                        "X-Alpheon-Workspace-Id": "3d15579b-1d04-4247-b867-c2320fe08987",
+                    }))
+                self.assertEqual(wrong.exception.code, 403)
+                response = urlopen(Request(base + "/internal/v1/status", headers={
+                    **common,
+                    "X-Alpheon-Workspace-Id": workspace_id,
+                }))
                 self.assertEqual(response.status, 200)
             finally:
                 server.shutdown()
@@ -243,7 +400,9 @@ class OperationsTests(unittest.TestCase):
                 [SignalEvaluation(now, "ETHUSDT", False, ("BETA",), {"beta": 2.5})]
             )
             store = DashboardStore(db)
-            self.assertEqual(store.query("/api/status", {})["heartbeat"]["status"], "HEALTHY")
+            heartbeat = store.query("/api/status", {})["heartbeat"]
+            self.assertEqual(heartbeat["status"], "HEALTHY")
+            self.assertEqual(heartbeat["bot_version"], "v1")
             self.assertEqual(store.query("/api/universe", {})["symbols"], ["ETHUSDT", "SOLUSDT"])
             self.assertEqual(store.query("/api/signals", {})[0]["reasons"], ["BETA"])
 
@@ -259,6 +418,197 @@ class OperationsTests(unittest.TestCase):
             self.assertTrue(notifier.send("same-event", "test"))
             self.assertFalse(notifier.send("same-event", "test"))
             session.post.assert_called_once()
+
+    def test_direct_telegram_failures_do_not_expose_token_or_provider_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteLedger(Path(directory) / "state.db")
+            session = Mock()
+            session.post.side_effect = requests.RequestException(
+                "https://api.telegram.org/botTOP-SECRET/sendMessage chat=123456"
+            )
+            notifier = TelegramNotifier(
+                ledger, token="TOP-SECRET", chat_id="123456", session=session
+            )
+
+            with self.assertRaisesRegex(RuntimeError, "^telegram_delivery_failed$") as failure:
+                notifier.send("failure:1", "Hassas olmayan mesaj")
+            self.assertTrue(failure.exception.__suppress_context__)
+            self.assertNotIn("TOP-SECRET", str(failure.exception))
+            self.assertNotIn("123456", str(failure.exception))
+
+            response = Mock()
+            response.raise_for_status.return_value = None
+            response.json.return_value = {
+                "ok": False,
+                "description": "provider body TOP-SECRET chat 123456",
+            }
+            session.post.side_effect = None
+            session.post.return_value = response
+            with self.assertRaisesRegex(RuntimeError, "^telegram_delivery_rejected$") as rejected:
+                notifier.send("failure:2", "Hassas olmayan mesaj")
+            self.assertNotIn("TOP-SECRET", str(rejected.exception))
+            self.assertNotIn("123456", str(rejected.exception))
+
+    def test_saas_notification_uses_local_outbox_without_telegram_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"ALPHEON_NOTIFICATION_OUTBOX_ONLY": "1"}, clear=False
+        ):
+            ledger = SQLiteLedger(Path(directory) / "state.db")
+            notifier = TelegramNotifier(ledger)
+
+            self.assertTrue(notifier.send("signal:1", "Yeni sinyal", "new_signal"))
+            self.assertFalse(notifier.send("signal:1", "Yeni sinyal", "new_signal"))
+            rows = DashboardStore(ledger.db_file).query(
+                "/api/notifications", {"after_sequence": ["0"], "limit": ["10"]}
+            )
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["event_key"], "signal:1")
+            self.assertEqual(rows[0]["notification_kind"], "new_signal")
+
+    def test_notification_cursor_paginates_by_monotonic_sequence_and_acknowledges_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteLedger(Path(directory) / "state.db")
+            created_at = "2026-09-07T12:00:00+00:00"
+            with ledger.connection_scope() as connection:
+                connection.executemany(
+                    "INSERT INTO notification_outbox(event_key,notification_kind,message,created_at) VALUES(?,?,?,?)",
+                    [
+                        ("event-c", "new_signal", "C", created_at),
+                        ("event-a", "new_signal", "A", created_at),
+                        ("event-b", "new_signal", "B", created_at),
+                    ],
+                )
+            store = DashboardStore(ledger.db_file)
+
+            first = store.query(
+                "/api/notifications", {"after_sequence": ["0"], "limit": ["2"]}
+            )
+            with ledger.connection_scope() as connection:
+                connection.execute(
+                    "INSERT INTO notification_outbox(event_key,notification_kind,message,created_at) VALUES(?,?,?,?)",
+                    ("event-0", "new_signal", "Geç eklendi", "2026-09-06T12:00:00+00:00"),
+                )
+            second = store.query(
+                "/api/notifications",
+                {"after_sequence": [str(first[-1]["outbox_sequence"])], "limit": ["2"]},
+            )
+
+            self.assertEqual([row["event_key"] for row in first], ["event-c", "event-a"])
+            self.assertEqual([row["event_key"] for row in second], ["event-b", "event-0"])
+            self.assertLess(first[0]["outbox_sequence"], first[1]["outbox_sequence"])
+            self.assertLess(first[1]["outbox_sequence"], second[0]["outbox_sequence"])
+            self.assertLess(second[0]["outbox_sequence"], second[1]["outbox_sequence"])
+
+            self.assertEqual(store.acknowledge_notifications(first[-1]["outbox_sequence"]), 2)
+            remaining = store.query(
+                "/api/notifications", {"after_sequence": ["0"], "limit": ["10"]}
+            )
+            self.assertEqual([row["event_key"] for row in remaining], ["event-b", "event-0"])
+            self.assertEqual(store.acknowledge_notifications(first[-1]["outbox_sequence"]), 0)
+
+    def test_notification_outbox_migrates_legacy_schema_without_losing_events(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "state.db"
+            created_at = "2026-09-07T12:00:00+00:00"
+            with closing(sqlite3.connect(db)) as connection:
+                connection.execute(
+                    """
+                    CREATE TABLE notification_outbox (
+                        event_key TEXT PRIMARY KEY,
+                        notification_kind TEXT NOT NULL,
+                        message TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.executemany(
+                    "INSERT INTO notification_outbox(event_key,notification_kind,message,created_at) VALUES(?,?,?,?)",
+                    [
+                        ("legacy-c", "new_signal", "C", created_at),
+                        ("legacy-a", "new_signal", "A", created_at),
+                        ("legacy-b", "new_signal", "B", created_at),
+                    ],
+                )
+                connection.commit()
+
+            ledger = SQLiteLedger(db)
+            rows = DashboardStore(db).query(
+                "/api/notifications", {"after_sequence": ["0"], "limit": ["10"]}
+            )
+
+            self.assertEqual([row["event_key"] for row in rows], ["legacy-a", "legacy-b", "legacy-c"])
+            self.assertEqual([row["outbox_sequence"] for row in rows], [1, 2, 3])
+            self.assertTrue(ledger.queue_notification("new-event", "new_signal", "Yeni"))
+            new_rows = DashboardStore(db).query(
+                "/api/notifications", {"after_sequence": ["3"], "limit": ["10"]}
+            )
+            self.assertEqual([(row["outbox_sequence"], row["event_key"]) for row in new_rows], [(4, "new-event")])
+
+    def test_notification_incident_keeps_one_key_until_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteLedger(Path(directory) / "state.db")
+            first = ledger.notification_incident_event_key(
+                "paper_cycle_failure", pd.Timestamp("2026-09-07T08:00:00Z")
+            )
+            repeated = ledger.notification_incident_event_key(
+                "paper_cycle_failure", pd.Timestamp("2026-09-07T12:00:00Z")
+            )
+
+            self.assertEqual(first, repeated)
+            self.assertTrue(ledger.queue_notification(first, "data_connection_issue", "Güvenli mesaj"))
+            self.assertFalse(ledger.queue_notification(repeated, "data_connection_issue", "Güvenli mesaj"))
+            self.assertTrue(ledger.resolve_notification_incident("paper_cycle_failure"))
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                after_recovery = set(pool.map(
+                    lambda _: ledger.notification_incident_event_key(
+                        "paper_cycle_failure", pd.Timestamp("2026-09-07T16:00:00Z")
+                    ),
+                    range(16),
+                ))
+            self.assertEqual(len(after_recovery), 1)
+            self.assertNotIn(first, after_recovery)
+
+    def test_saas_outbox_skips_legacy_periodic_summaries(self) -> None:
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, {"ALPHEON_NOTIFICATION_OUTBOX_ONLY": "1"}, clear=False
+        ):
+            bot = PaperTradingBot(
+                db_file=Path(directory) / "state.db",
+                provider=MarketDataProvider(market_type="perpetual"),
+            )
+            state = Mock(equity=10_000.0, realized_total=25.0, positions=[], drawdown=0.01)
+
+            bot._notify_legacy_direct_summaries(pd.Timestamp("2026-09-07T12:00:00Z"), state)
+
+            rows = DashboardStore(bot.ledger.db_file).query(
+                "/api/notifications", {"after_sequence": ["0"], "limit": ["10"]}
+            )
+            self.assertEqual(rows, [])
+
+    def test_dashboard_exposes_bounded_multi_asset_candles_and_equity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteLedger(Path(directory) / "state.db")
+            frame = candles("2026-08-01", 12, "1h", base=100.0)
+            ledger.save_market_candles({"ETH/USDC": frame})
+            with ledger.connection_scope() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO trade_history(
+                        position_id,symbol,direction,action,price,qty,net_pnl,fees,funding,
+                        timestamp,reason,equity_after
+                    ) VALUES('p1','ETHUSDC','LONG','EXIT',110,1,10,1,0,?,'TEST',1009)
+                    """,
+                    (frame.iloc[-1]["timestamp"].isoformat(),),
+                )
+
+            store = DashboardStore(ledger.db_file)
+            candle_rows = store.query("/api/candles", {"symbol": ["ETH/USDC"], "limit": ["5"]})
+            equity_rows = store.query("/api/equity", {"limit": ["5"]})
+
+            self.assertEqual(len(candle_rows), 5)
+            self.assertEqual({row["symbol"] for row in candle_rows}, {"ETHUSDC"})
+            self.assertEqual(equity_rows[0]["equity_after"], 1009.0)
 
 
 if __name__ == "__main__":

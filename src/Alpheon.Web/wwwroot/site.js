@@ -1,20 +1,43 @@
 (() => {
   "use strict";
 
+  window.alpheonPrintUncertainty = () => {
+    const report = document.querySelector(".uncertainty-result");
+    if (!report) return;
+    const details = report.querySelector("details");
+    const wasOpen = details?.open;
+    if (details) details.open = true;
+    document.body.classList.add("alpheon-uncertainty-print");
+    const cleanup = () => {
+      document.body.classList.remove("alpheon-uncertainty-print");
+      if (details) details.open = wasOpen;
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    try { window.print(); } catch (error) { cleanup(); throw error; }
+  };
+
   const menu = document.querySelector("[data-mobile-menu]");
   const openButton = document.querySelector("[data-menu-button]");
   const closeButton = document.querySelector("[data-menu-close]");
-  const setMenu = (open) => {
+  const desktopMenu = window.matchMedia("(min-width: 64rem)");
+  const setMenu = (open, returnFocus = false) => {
     if (!menu || !openButton) return;
     menu.dataset.open = String(open);
     menu.setAttribute("aria-hidden", String(!open));
+    menu.inert = !open;
     openButton.setAttribute("aria-expanded", String(open));
     if (open) closeButton?.focus();
+    else if (returnFocus) openButton.focus();
   };
   openButton?.addEventListener("click", () => setMenu(true));
-  closeButton?.addEventListener("click", () => setMenu(false));
+  closeButton?.addEventListener("click", () => setMenu(false, true));
   menu?.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setMenu(false)));
-  document.addEventListener("keydown", (event) => event.key === "Escape" && setMenu(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menu?.dataset.open === "true") setMenu(false, true);
+  });
+  desktopMenu.addEventListener("change", (event) => {
+    if (event.matches) setMenu(false);
+  });
 
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;

@@ -1,0 +1,197 @@
+@page "/uygulama/akis"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@implements IAsyncDisposable
+@inject IMarketFlowService FlowService
+@inject IPriceAlertService PriceAlerts
+@inject ILogger<MarketFlow> Logger
+@inject Microsoft.Extensions.Hosting.IHostApplicationLifetime HostLifetime
+
+<PageTitle>Alpheon — Alım-satım akışı</PageTitle>
+<section class="flow-page">
+    <div class="workspace-head"><div><h1>Alım–satım akışı</h1><p>Bir coin seç, canlı fiyat ve işlem hacmini kaydet, grafikte incele. Kaydı durdurunca baştan izleyebilirsin. Buradan emir verilmez.</p></div><a class="button button--ghost" href="/uygulama/alarmlar">Fiyat alarmları</a></div>
+    <div class="flow-actions">
+        <label>Coin <select aria-label="Akış sembolü" @bind="selectedSymbol" disabled="@(busy || IsRunning)">
+            @foreach (var symbol in MarketFlowSymbols.Supported) { <option value="@symbol">@symbol</option> }
+        </select></label>
+        <button class="button" data-testid="flow-start" @onclick="Start" disabled="@(busy || IsRunning)">@(starting ? "Başlatılıyor…" : "Canlı kaydı başlat")</button>
+        <button class="button button--ghost" @onclick="Stop" disabled="@(busy || !IsRunning)">Durdur ve incele</button>
+    </div>
+    @if (starting) { <p class="flow-note" role="status" data-testid="flow-starting">Piyasa bilgisi doğrulanıyor. Geçici bağlantı hatalarında sınırlı olarak yeniden denenecek.</p> }
+    @if (error is not null) { <p class="flow-error" data-error-code="@errorCode" role="alert">@error</p> }
+    <div class="flow-status" role="status" data-testid="flow-status" data-state="@snapshot.State">
+        <strong>@snapshot.Message</strong>
+        <span>Son fiyat: @Time(snapshot.LastTradeAt)</span><span>Son güncelleme: @Time(snapshot.LastReceivedAt)</span>
+        <span>@snapshot.Events veri paketi · @snapshot.Gaps kesinti</span>
+        <span>Kayıt: @(snapshot.RecordingHealthy ? "hazır" : "doğrulanamadı")</span>
+    </div>
+    <details class="progressive-panel"><summary>Kayıtlı bir oturumu aç</summary><div class="progressive-panel__body">
+    <div class="flow-recordings">
+        <label>Kayıtlı oturum
+            <select aria-label="Kayıtlı oturum" @bind="selected"><option value="">Oturum seçin</option>
+                @foreach (var recording in recordings) { <option value="@recording.Id">@(recording.Name.Length > 0 ? recording.Name + " · " : "")@(string.IsNullOrEmpty(recording.Symbol) ? "Kaynak doğrulanamadı" : recording.Symbol) · @recording.CreatedAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss") · @(recording.Bytes / 1024) KB · @recording.Id[..8]</option> }
+            </select>
+        </label>
+        <button class="button button--ghost" @onclick="Load" disabled="@(busy || string.IsNullOrEmpty(selected))">Oturumu aç</button>
+        <button class="button button--ghost" @onclick="List" disabled="@busy">Kayıtları yenile</button>
+        <a class="button button--ghost" href="/uygulama/kayitlar">Kayıtları yönet</a>
+    </div>
+    </div></details>
+    @if (chartAlarmError is not null) { <p class="flow-error" role="status">@chartAlarmError</p> }
+    @if (candles.Count > 0 || bars.Count > 0)
+    {
+    <MarketChartPair @key="snapshot.RecordingId" DrawingContext="@($"flow:{snapshot.RecordingId}")" Symbol="@snapshot.Symbol" TickSize="snapshot.TickSize" Candles="candles" Flow="bars" Depth="snapshot.Depth" LiveUpdates="@(snapshot.State == "live" && snapshot.RecordingHealthy)" PriceObservedAt="snapshot.LastTradeAt" PersistentAlertsEnabled="true" PersistentAlerts="chartAlarms" CreatePriceAlert="CreateChartAlert" UpdatePriceAlert="UpdateChartAlert" CancelPriceAlert="CancelChartAlert" BookmarksEnabled="true" BookmarksReady="BookmarksReady" BookmarkRecordingId="@snapshot.RecordingId" Bookmarks="chartBookmarks" ReloadBookmarks="ReloadChartBookmarks" SaveBookmark="SaveChartBookmark" DeleteBookmark="DeleteChartBookmark" />
+    }
+    else
+    {
+        <div class="empty-state"><div><strong>Grafik kayda başlayınca görünür.</strong><p>Yukarıdan bir coin seçip “Canlı kaydı başlat” düğmesini kullan. Eski bir kaydı açarak da inceleyebilirsin.</p></div></div>
+    }
+    <details class="progressive-panel"><summary>Grafik nasıl okunur? Kayıt sınırları</summary><div class="progressive-panel__body">
+    <p class="flow-note">Alış ve satış hacmi USDT olarak gösterilir. Delta, alış hacmiyle satış hacmi arasındaki farktır. Satıcı acele ettiyse işlem satış, alıcı acele ettiyse alış olarak sayılır.</p>
+    <p class="flow-note">Kaydın başı, sonu ve bağlantı kesintileri eksik veri içerebilir. Bir kayıt en çok 1 saat veya 64 MB olabilir; en fazla 20 kayıt (toplam 256 MB) saklanır.</p>
+    <p class="flow-note">İncelenen kayıt: @snapshot.Symbol · En küçük fiyat adımı: @snapshot.TickSize.ToString("0.########") USDT. Coin seçimi yeni kayıt içindir; açık kayıt kendi coiniyle gösterilir.</p>
+    <p class="flow-note">Grafikte Çizimler → Yatay seviye ile bir çizgi seç; “Kalıcı alarm oluştur” düğmesi fiyatı ve coini otomatik alır. Aktif alarmları grafiğin Alarmlar panelinden yönetebilirsin.</p>
+    </div></details>
+    <p class="flow-note"><a href="https://developers.binance.com/en/docs/catalog/core-trading-derivatives-trading-usd-s-m-futures/api/rest-api/market-data" target="_blank" rel="noopener noreferrer">Kaynak: Binance halka açık işlem verisi</a> · API anahtarı gerekmez.</p>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "kayit")] public string? RequestedRecording { get; set; }
+    private MarketFlowSnapshot snapshot = new("idle", "Kayıt başlatılmadı.", null, null, null, 0, 0, true, [], []);
+    private IReadOnlyList<CandleDto> candles = [];
+    private IReadOnlyList<MarketFlowBar> bars = [];
+    private IReadOnlyList<MarketFlowRecording> recordings = [];
+    private string selected = "";
+    private string selectedSymbol = "SOLUSDT";
+    private string? error, errorCode;
+    private bool busy, disposed, starting;
+    private readonly CancellationTokenSource lifetime = new();
+    private Task? updates;
+    private PriceAlertChart? chartAlarms;
+    private string? chartAlarmError;
+    private DateTimeOffset nextAlarmRefresh;
+    private readonly SemaphoreSlim alarmGate = new(1, 1);
+    private CancellationTokenRegistration shutdown;
+    private bool IsRunning => snapshot.State is "connecting" or "live" or "reconnecting" or "delayed";
+    private static string Time(DateTimeOffset? value) => value?.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss") ?? "Henüz yok";
+    protected override async Task OnInitializedAsync()
+    {
+        shutdown = HostLifetime.ApplicationStopping.Register(() => lifetime.Cancel());
+        await List();
+        if (!string.IsNullOrWhiteSpace(RequestedRecording)) { selected = RequestedRecording; await Load(); }
+        await LoadChartAlarms(); updates = RefreshLoop();
+    }
+    private void Refresh()
+    {
+        var next = FlowService.Snapshot;
+        if (snapshot.RecordingId != next.RecordingId) { chartBookmarks = null; nextBookmarkLoad = DateTimeOffset.MinValue; }
+        if (next.Events != snapshot.Events || next.RecordingId != snapshot.RecordingId || next.Gaps != snapshot.Gaps)
+        { candles = next.Candles; bars = next.Flow; }
+        if (snapshot.Symbol != next.Symbol) { chartAlarms = null; nextAlarmRefresh = DateTimeOffset.MinValue; }
+        snapshot = next;
+    }
+    private async Task RefreshLoop()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try { while (await timer.WaitForNextTickAsync(lifetime.Token)) await InvokeAsync(async () => { if (!disposed) { Refresh(); if (BookmarksReady && chartBookmarks is null) await LoadBookmarks(); if (DateTimeOffset.UtcNow >= nextAlarmRefresh) await LoadChartAlarms(); StateHasChanged(); } }); }
+        catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) when (lifetime.IsCancellationRequested) { }
+    }
+    private async Task LoadChartAlarms()
+    {
+        await alarmGate.WaitAsync(lifetime.Token);
+        try
+        {
+            var symbol = snapshot.Symbol;
+            var state = await PriceAlerts.GetChartAsync(symbol, lifetime.Token);
+            if (snapshot.Symbol == symbol && !disposed) { chartAlarms = state; chartAlarmError = null; nextAlarmRefresh = DateTimeOffset.UtcNow.AddSeconds(3); }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (ObjectDisposedException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            if (chartAlarmError is null) Logger.LogWarning(ex, "Grafik alarmları yüklenemedi.");
+            chartAlarms = null; chartAlarmError = "Kalıcı alarmlar yüklenemedi. Bağlantı düzeldiğinde yeniden denenecek.";
+            nextAlarmRefresh = DateTimeOffset.UtcNow.AddSeconds(3);
+        }
+        finally { alarmGate.Release(); }
+    }
+    private async Task<ChartPriceAlertResult> CreateChartAlert(ChartPriceAlertRequest request)
+    {
+        if (disposed || request.Symbol != snapshot.Symbol) return new(false, "Grafik sembolü değişti. Seviyeyi yeniden seçin.");
+        try
+        {
+            await PriceAlerts.CreateAsync(request.Symbol, request.Price, request.Direction, request.Telegram, lifetime.Token);
+            await LoadChartAlarms(); await InvokeAsync(StateHasChanged);
+            return new(true, "Kalıcı alarm kaydedildi. İlk taze piyasa fiyatından itibaren izlenecek.");
+        }
+        catch (PriceAlertValidationException ex) { await LoadChartAlarms(); return new(false, ex.Message); }
+        catch (UnauthorizedAccessException) { await LoadChartAlarms(); return new(false, "Alarm oluşturma yetkiniz yok."); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return new(false, "İşlem sonucu Alarmlar ekranından kontrol edilmeli.", true); }
+        catch (Exception ex) { Logger.LogError(ex, "Grafikten alarm oluşturma sonucu doğrulanamadı."); return new(false, "Kaydetme sonucu doğrulanamadı. Yeniden oluşturmadan önce Alarmlar ekranını kontrol edin.", true); }
+    }
+    private async Task<ChartPriceAlertResult> CancelChartAlert(Guid id)
+    {
+        try
+        {
+            await PriceAlerts.CancelAsync(id, lifetime.Token); await LoadChartAlarms(); await InvokeAsync(StateHasChanged);
+            return new(true, "Alarm durumu güncellendi. Tetiklenen uyarıları Alarmlar ekranında görebilirsiniz.");
+        }
+        catch (UnauthorizedAccessException) { await LoadChartAlarms(); return new(false, "Bu alarm için işlem yapma yetkiniz yok."); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return new(false, "İşlem sonucu doğrulanamadı."); }
+        catch (Exception ex) { Logger.LogError(ex, "Grafikten alarm iptali doğrulanamadı."); return new(false, "Alarm durumu güncellenemedi. Güncel listeyi kontrol edin."); }
+    }
+    private async Task<ChartPriceAlertResult> UpdateChartAlert(ChartPriceAlertUpdateRequest request)
+    {
+        if (disposed || request.Symbol != snapshot.Symbol) return new(false, "Grafik sembolü değişti. Alarmı yeniden seçin.", Stale: true);
+        try
+        {
+            await PriceAlerts.UpdateAsync(request.Id, request.Revision, request.Price, request.Direction, request.Telegram, lifetime.Token);
+            await LoadChartAlarms(); await InvokeAsync(StateHasChanged);
+            return new(true, "Alarm güncellendi. İlk taze piyasa fiyatı yeni başlangıç olacak.");
+        }
+        catch (PriceAlertValidationException ex)
+        {
+            await LoadChartAlarms();
+            return new(false, ex.Message, Stale: chartAlarms?.ActiveAlerts.Any(x => x.Id == request.Id && x.Revision == request.Revision) != true);
+        }
+        catch (UnauthorizedAccessException) { await LoadChartAlarms(); return new(false, "Alarm düzenleme yetkiniz veya Telegram koşulları değişti.", Stale: true); }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return new(false, "İşlem sonucu Alarmlar ekranından kontrol edilmeli.", true); }
+        catch (Exception ex) { Logger.LogError(ex, "Grafikten alarm düzenleme sonucu doğrulanamadı."); return new(false, "Kaydetme sonucu doğrulanamadı. Tekrar kaydetmeden önce Alarmlar ekranını kontrol edin.", true); }
+    }
+    private async Task Action(Func<Task> action, string operation)
+    {
+        if (busy) return; busy = true; error = null; errorCode = null;
+        try { await action(); Refresh(); recordings = await FlowService.ListAsync(lifetime.Token); if (BookmarksReady) await LoadBookmarks(); }
+        catch (MarketFlowStartException ex)
+        {
+            error = ex.Message; errorCode = ex.Code;
+            Logger.LogWarning("Akış işlemi tamamlanamadı. Operation: {Operation}, Symbol: {Symbol}, Code: {Code}", operation, selectedSymbol, ex.Code);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or FormatException or OverflowException or HttpRequestException)
+        {
+            errorCode = "operation_failed";
+            error = "İşlem tamamlanamadı. Kaynak bağlantısını ve kayıt dosyasını kontrol edip yeniden deneyin.";
+            Logger.LogWarning("Akış işlemi tamamlanamadı. Operation: {Operation}, Symbol: {Symbol}, Failure: {Failure}", operation, selectedSymbol, ex.GetType().Name);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (OperationCanceledException) { errorCode = "operation_timeout"; error = "Kaynak yanıtı zaman aşımına uğradı. Yeniden deneyin."; }
+        finally { busy = false; }
+    }
+    private async Task Start()
+    {
+        if (busy) return; starting = true;
+        try { await Action(() => FlowService.StartAsync(selectedSymbol, lifetime.Token), "start"); }
+        finally { starting = false; }
+    }
+    private Task Stop() => Action(FlowService.StopAsync, "stop");
+    private Task Load() => Action(async () => { await FlowService.LoadAsync(selected, lifetime.Token); selectedSymbol = FlowService.Snapshot.Symbol; }, "load");
+    private Task List() => Action(() => Task.CompletedTask, "list");
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed) return; disposed = true; shutdown.Dispose(); await lifetime.CancelAsync();
+        if (updates is not null) await updates;
+        await FlowService.StopAsync(); lifetime.Dispose();
+    }
+}

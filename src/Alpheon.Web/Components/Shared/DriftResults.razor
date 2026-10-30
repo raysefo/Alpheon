@@ -1,0 +1,41 @@
+@using System.Globalization
+<section class="drift-result" aria-label="Sapma sonuçları" data-testid="drift-results">
+    <div class="drift-intro"><div><h3>Backtest → @ComparisonLabel sapması</h3><p>@Report.StartAt.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") – @Report.EndAt.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") UTC · @Report.SettlementAsset</p></div><span class="drift-tag">Kapanmış pozisyonlar</span></div>
+    <div class="drift-metrics">
+        <article><span>Net sonuç farkı</span><strong data-testid="drift-net-difference">@Money(Report.NetDifference) @Report.SettlementAsset</strong><small>@ComparisonLabel − backtest</small></article>
+        <article><span>Net sonuca göre sapma</span><strong>@Percent(Report.NetDifferencePercent)</strong><small>@(Report.NetDifferencePercent is null ? "Backtest neti sıfır; yüzde hesaplanmaz" : "Mutlak backtest netine göre")</small></article>
+        <article><span>Getiri farkı</span><strong>@Money(Report.ReturnDifferencePoints) puan</strong><small>@Money(Report.InitialCapital) @Report.SettlementAsset başlangıç sermayesi</small></article>
+    </div>
+    <p class="drift-scroll-hint">@ComparisonLabel ve fark sütunları için tabloyu yatay kaydırın.</p>
+    <div class="drift-table-scroll" tabindex="0" role="region" aria-label="@($"Backtest ve {ComparisonLabel} metrik karşılaştırması")">
+        <table><thead><tr><th scope="col">Metrik</th><th scope="col">Backtest</th><th scope="col">@ComparisonLabel</th><th scope="col">Fark</th></tr></thead><tbody>
+            <tr><th scope="row">Kapanan pozisyon</th><td>@Report.Backtest.ClosedPositions</td><td>@Report.Paper.ClosedPositions</td><td>@(Report.Paper.ClosedPositions - Report.Backtest.ClosedPositions)</td></tr>
+            <tr><th scope="row">Net PnL (@Report.SettlementAsset)</th><td>@Money(Report.Backtest.NetPnl)</td><td>@Money(Report.Paper.NetPnl)</td><td>@Money(Report.NetDifference)</td></tr>
+            <tr><th scope="row">Komisyon (@Report.SettlementAsset)</th><td>@Money(Report.Backtest.Fees)</td><td>@Money(Report.Paper.Fees)</td><td>@Money(Report.Paper.Fees - Report.Backtest.Fees)</td></tr>
+            <tr><th scope="row">Funding (@Report.SettlementAsset)</th><td>@Money(Report.Backtest.Funding)</td><td>@Money(Report.Paper.Funding)</td><td>@Money(Report.Paper.Funding - Report.Backtest.Funding)</td></tr>
+            <tr><th scope="row">Kazanan pozisyon oranı</th><td>@Percent(Report.Backtest.WinRate)</td><td>@Percent(Report.Paper.WinRate)</td><td>@(Report.Backtest.WinRate is null || Report.Paper.WinRate is null ? "—" : Money(Report.Paper.WinRate.Value - Report.Backtest.WinRate.Value) + " puan")</td></tr>
+        </tbody></table>
+    </div>
+    <p class="drift-caption">Funding pozitifse gider, negatifse kredidir. Net sonuç komisyon ve funding içerir; bunlar netten yeniden çıkarılmaz.</p>
+    <h4>Sembol bazında fark</h4>
+    <div class="drift-symbols">
+        @foreach (var row in Report.Symbols)
+        {
+            var delta = row.Paper.NetPnl - row.Backtest.NetPnl;
+            <article><div><strong>@row.Symbol</strong><b>@Money(delta) @Report.SettlementAsset</b></div><span>Backtest @Money(row.Backtest.NetPnl) · @ComparisonLabel @Money(row.Paper.NetPnl)</span><small>@row.Backtest.ClosedPositions / @row.Paper.ClosedPositions kapanan pozisyon</small></article>
+        }
+        @if (Report.Symbols.Count == 0) { <p>Bu kesitte açılıp kapanan pozisyon yok. Sıfır sonuç başarı kanıtı değildir.</p> }
+    </div>
+    <aside class="drift-reading"><h4>Sonucu nasıl okumalı?</h4><p>@Reading</p><p>Örneklem: @Report.Backtest.ClosedPositions backtest, @Report.Paper.ClosedPositions @ComparisonLabel pozisyonu. Bu rapor istatistiksel anlamlılık veya canlıya geçiş onayı vermez.</p></aside>
+    <details class="drift-notes"><summary>Kapsam ve kanıt sınırları</summary><ul>@foreach (var note in Report.Notes) { <li>@note</li> }</ul><p>Config: <code>@Report.ConfigHash</code><br />Backtest veri: <code>@Report.DataHash</code><br />İşlem kanıtı: <code>@Report.TradeLedgerHash</code></p></details>
+</section>
+@code {
+    [Parameter] public string ComparisonLabel { get; set; } = "Paper";
+    [Parameter, EditorRequired] public DriftAnalysisReport Report { get; set; } = null!;
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+    private static string Money(decimal value) => value.ToString("N2", Tr);
+    private static string Percent(decimal? value) => value is null ? "—" : "%" + value.Value.ToString("N2", Tr);
+    private string Reading => Report.NetDifference < 0
+        ? $"{ComparisonLabel} neti daha düşük. Önce eksik/fazla pozisyonları ve komisyon farkını inceleyin; ardından giriş zamanı, dolum fiyatı ve veri kapsamını kontrol edin. Bu metrikler tek başına sebebi kanıtlamaz."
+        : $"{ComparisonLabel} neti backtest seviyesinde veya üzerinde. Pozisyon sayısı ve maliyetler değişiyorsa eşleşen işlemleri ayrıca inceleyin; yüksek net tek başına daha iyi yürütme kanıtı değildir.";
+}

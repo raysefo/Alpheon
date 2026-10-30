@@ -1,0 +1,7 @@
+.market-pair, .pair-grid, .pair-item { min-width: 0; }
+.pair-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; margin-block: .75rem; }
+.pair-tools button { min-height: 2.75rem; }
+.pair-tools span { font-size: .875rem; color: var(--app-muted); }
+.pair-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.pair-item h2 { font-size: 1rem; margin-block: .5rem .75rem; }
+@media (min-width: 1024px) { .market-pair[data-comparison=true] .pair-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

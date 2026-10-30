@@ -19,7 +19,8 @@ public enum EngineState { Provisioning, Stopped, Starting, Healthy, Degraded, Of
 public enum PlanFeature
 {
     None = 0, PaperTrading = 1, StrategyLab = 2, ExtendedHistory = 4,
-    Telegram = 8, Team = 16, PriorityReports = 32
+    Telegram = 8, Team = 16, PriorityReports = 32, ExchangeTestnet = 64, LiveTrading = 128, TradingView = 256,
+    ExternalApi = 512
 }
 
 public sealed class Workspace : Entity
@@ -29,6 +30,7 @@ public sealed class Workspace : Entity
     public string TimeZoneId { get; set; } = "Europe/Istanbul";
     public string? BillingEmail { get; set; }
     public bool IsActive { get; set; } = true;
+    public Guid? ActiveEngineInstanceId { get; set; }
     public ICollection<WorkspaceMembership> Memberships { get; set; } = [];
 }
 
@@ -90,6 +92,11 @@ public sealed class WorkspaceSubscription : Entity, IWorkspaceEntity
     public DateTimeOffset? GraceEndsAt { get; set; }
     public Guid? PendingPlanPriceId { get; set; }
     public string? ProviderSubscriptionReference { get; set; }
+    public DateTimeOffset? LastProviderEventTime { get; set; }
+    public string? LastProviderEventKey { get; set; }
+    public string? PendingProviderSubscriptionReference { get; set; }
+    public DateTimeOffset? CancellationRequestedAt { get; set; }
+    public DateTimeOffset? RenewalStoppedAt { get; set; }
     public SubscriptionPlan? Plan { get; set; }
     public PlanPrice? Price { get; set; }
 }
@@ -97,6 +104,7 @@ public sealed class WorkspaceSubscription : Entity, IWorkspaceEntity
 public sealed class PaymentTransaction : Entity, IWorkspaceEntity
 {
     public Guid WorkspaceId { get; set; }
+    public string? InitiatedByUserId { get; set; }
     public Guid PlanPriceId { get; set; }
     public PaymentState State { get; set; }
     public decimal Amount { get; set; }
@@ -116,6 +124,13 @@ public sealed class PaymentProviderEvent : Entity
     public required string EventKey { get; set; }
     public required string EventType { get; set; }
     public required string PayloadHash { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public Guid? WorkspaceSubscriptionId { get; set; }
+    public DateTimeOffset ProviderEventTime { get; set; }
+    public bool Applied { get; set; }
+    public string? ProviderOrderHash { get; set; }
+    public DateTimeOffset? PeriodStart { get; set; }
+    public DateTimeOffset? PeriodEnd { get; set; }
     public DateTimeOffset ReceivedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ProcessedAt { get; set; }
 }
@@ -127,6 +142,24 @@ public sealed class UsageCounter : Entity, IWorkspaceEntity
     public long Value { get; set; }
     public DateTimeOffset PeriodStart { get; set; }
     public DateTimeOffset PeriodEnd { get; set; }
+}
+
+public sealed class MarketPreviewRequestWindow : Entity, IWorkspaceEntity
+{
+    public Guid WorkspaceId { get; set; }
+    public required string UserKeyHash { get; set; }
+    public DateTimeOffset WindowStartedAt { get; set; }
+    public int RequestCount { get; set; }
+}
+
+public sealed class MarketPreviewCacheEntry : Entity
+{
+    public required string CacheKeyHash { get; set; }
+    public string? PayloadJson { get; set; }
+    public string? PayloadHash { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public string? FetchLeaseTokenHash { get; set; }
+    public DateTimeOffset? FetchLeaseExpiresAt { get; set; }
 }
 
 public sealed class EngineInstance : Entity, IWorkspaceEntity
@@ -146,5 +179,18 @@ public sealed class AuditLog : Entity, IWorkspaceEntity
     public string? UserId { get; set; }
     public required string Action { get; set; }
     public required string Subject { get; set; }
+    public required string CorrelationId { get; set; }
+    public required string ResultCode { get; set; }
     public string? DetailJson { get; set; }
+}
+
+public sealed class NotificationPreference : Entity, IWorkspaceEntity
+{
+    public Guid WorkspaceId { get; set; }
+    public required string Key { get; set; }
+    public bool Enabled { get; set; }
+    public NotificationDeliveryMode DeliveryMode { get; set; } = NotificationDeliveryMode.Instant;
+    public TimeOnly? QuietHoursStart { get; set; }
+    public TimeOnly? QuietHoursEnd { get; set; }
+    public string TimeZoneId { get; set; } = "Europe/Istanbul";
 }

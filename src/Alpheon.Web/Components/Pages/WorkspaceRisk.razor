@@ -1,0 +1,99 @@
+@page "/uygulama/toplam-risk"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@using System.Globalization
+@using System.Text.Json
+@inject IWorkspaceRiskService Risk
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject ILogger<WorkspaceRisk> Logger
+@implements IDisposable
+
+<PageTitle>Alpheon — Toplam risk</PageTitle>
+<section class="portfolio-view" aria-labelledby="risk-title">
+    <div class="workspace-head"><div><h1 id="risk-title">Toplam risk</h1><p>Tüm sanal denemelerinin toplam riskini tek yerde gör. Aynı coinde biriken işlemlere dikkat et.</p></div><button class="button button--ghost" @onclick="Load" disabled="@busy">@(busy ? "Yenileniyor…" : "Yenile")</button></div>
+    @if (SettlementAssets.Length > 1) { <div class="surface portfolio-controls portfolio-currency"><label>Hesap para birimi<select @bind="asset">@foreach (var a in SettlementAssets) { <option value="@a">@a</option> }</select></label></div> }
+    @if (error is not null) { <div class="error-banner" role="alert">@error</div> }
+    @if (snapshot is null && busy) { <div class="empty-state">Risk bilgileri hazırlanıyor.</div> }
+    else if (snapshot is not null)
+    {
+        @if (Selected is { } total)
+        {
+            @if (total.UnknownEngines > 0) { <div class="error-banner" role="status" data-testid="risk-partial">Toplam eksik: @total.UnknownEngines sanal denemenin güncel verisi doğrulanamadı. Aşağıdaki tutarlar yalnız doğrulanmış denemeleri kapsıyor.</div> }
+            @if (total.KnownEngines == 0) { <div class="empty-state">Seçili kapsamda güncel ve doğrulanmış deneme yok. Risk tutarı hesaplanamaz.</div> }
+            else
+            {
+                <div class="portfolio-metrics" data-testid="risk-totals"><article><span>Sanal bakiye · @asset</span><strong>@Money(total.Equity)</strong><small>@total.KnownEngines sanal deneme</small></article><article><span>Açık işlemlerin toplam değeri</span><strong>@Money(total.GrossNotional)</strong><small>Yükseliş ve düşüş farkı: @Money(total.NetNotional)</small></article><article><span>Zararı durdurma fiyatına kadar risk</span><strong>@Money(total.EntryStopRisk)</strong><small>Bakiyenin %@Share(total.EntryStopRisk, total.Equity)</small></article><article><span>Mevcut fiyattan durdurmaya kadar kayıp</span><strong>@Money(total.MarkStopRisk)</strong><small>Kâr geri verme dahil · @asset</small></article></div>
+                <div class="portfolio-alerts" aria-label="Risk uyarıları">
+                    @if (riskLimit <= 0 || riskLimit > 100 || grossLimit <= 0 || grossLimit > 1000 || coinLimit <= 0 || coinLimit > 100) { <p role="alert">İnceleme limitlerini geçerli pozitif aralıkta girin.</p> }
+                    else
+                    {
+                        @if (total.EntryStopRisk / total.Equity * 100 > riskLimit) { <p>İşlemlerin hesaplanan riski, seçilen %@riskLimit inceleme eşiğini aşıyor.</p> }
+                        @if (total.GrossNotional / total.Equity * 100 > grossLimit) { <p>Açık işlemlerin toplam değeri, sanal bakiyenin %@grossLimit eşiğini aşıyor.</p> }
+                        @foreach (var coin in total.Coins.Where(x => x.GrossNotional / total.Equity * 100 > coinLimit)) { <p>@coin.Symbol için açık işlemlerin toplam değeri, sanal bakiyenin %@coinLimit kısmını aşıyor.</p> }
+                    }
+                    @foreach (var coin in total.Coins.Where(x => x.SameDirectionOverlap)) { <p>@coin.Symbol, @coin.Engines sanal denemede aynı yönde açık. Bu işlemler fiyat hareketlerinden birlikte etkilenebilir.</p> }
+                </div>
+                <article class="surface"><h2>Risk hangi coinlerde birikiyor?</h2><p class="portfolio-note">Açık işlemlerin büyüklüğünü ve hesaplanan riskini aynı para biriminde gör.</p><div class="risk-coin-summary">
+                    @foreach (var coin in total.Coins)
+                    {
+                        <section><strong>@coin.Symbol</strong><span>@coin.Engines sanal denemede açık</span><dl><div><dt>Açık işlemlerin değeri</dt><dd>@Money(coin.GrossNotional) @asset</dd></div><div><dt>Hesaplanan durdurma riski</dt><dd>@Money(coin.EntryStopRisk) @asset</dd></div></dl></section>
+                    }
+                    @if (total.Coins.Count == 0) { <p>Açık işlem yok; şu anda coinlerden kaynaklanan bir pozisyon riski hesaplanmıyor.</p> }
+                </div></article>
+            }
+        }
+        else { <div class="empty-state">Hesaba katılan güncel bir sanal deneme yok; ölçülecek toplam risk bulunmuyor.</div> }
+        <h2 class="risk-section-title">Ayrıntılar <span>İhtiyaç duyduğunda aç</span></h2>
+        <details class="progressive-panel"><summary>Coinler geçmişte ne kadar benzer hareket etmiş?</summary><div class="progressive-panel__body">
+        <article class="surface"><h2>Benzer piyasa hareketleri</h2><p>1’e yakın bir değer, iki coinin geçmişte birlikte hareket ettiğini gösterir.</p><div class="portfolio-correlations">@foreach (var pair in Correlations) { <div><strong>@pair.Left / @pair.Right</strong><b>@(pair.Coefficient?.ToString("N2", Tr) ?? "Hesaplanamadı")</b><span>@pair.Samples ortak gözlem · @(pair.Message ?? (pair.Coefficient >= .8 ? "Yüksek pozitif birlikte hareket" : "Geçmiş dönem ilişkisi"))</span></div> }</div>@if (Correlations.Count == 0) { <p>Karşılaştırılabilir iki farklı açık coin bulunamadı.</p> }<p class="portfolio-note">Bu geçmiş bir ilişkidir. Birlikte hareket eden coinlerde aynı yönde açık işlemler, aynı anda kaybedebilir.</p></article>
+        </div></details>
+        @if (Selected is { KnownEngines: > 0 } detail)
+        {
+        <details class="progressive-panel"><summary>Coin risklerinin ayrıntılı hesaplama tablosu</summary><div class="progressive-panel__body">
+            <article class="surface"><h2>Coin bazında risk · @asset</h2><div class="portfolio-scroll" tabindex="0" role="region" aria-label="Coin risk tablosu"><table><thead><tr><th>Coin</th><th>Deneme</th><th>Toplam değer</th><th>Yön farkı</th><th>Girişten durdurmaya</th><th>Fiyattan durdurmaya</th><th>Bakiye payı</th></tr></thead><tbody>@foreach (var coin in detail.Coins) { <tr><th>@coin.Symbol</th><td>@coin.Engines</td><td>@Money(coin.GrossNotional)</td><td>@Money(coin.NetNotional)</td><td>@Money(coin.EntryStopRisk)</td><td>@Money(coin.MarkStopRisk)</td><td>%@Share(coin.GrossNotional, detail.Equity)</td></tr> }</tbody></table></div>@if (detail.Coins.Count == 0) { <p>Doğrulanmış denemelerde açık işlem yok.</p> }</article>
+        </div></details>
+        }
+        <details class="progressive-panel"><summary>Deneme ve açık işlem ayrıntıları</summary><div class="progressive-panel__body">@foreach (var engine in Included.Where(x => x.SettlementAsset == asset)) { <h3>@engine.Name · @Status(engine.Status)</h3>@foreach (var position in engine.Positions) { <p>@position.Symbol · @position.Direction · @position.RemainingQty birim · giriş @Money(position.EntryPrice) · durdurma @Money(position.CurrentStop) · fiyat @(position.MarkPrice is { } price ? Money(price) : "Bilinmiyor") · @(position.PriceAt?.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm") ?? "Zaman yok") UTC</p> } }</div></details>
+        <details class="progressive-panel"><summary>Hangi sanal denemeler hesaba katılıyor? (@snapshot.Engines.Count)</summary><div class="progressive-panel__body">
+        <article><div class="surface-head"><div><h2>Hesaba katılan denemeler</h2><p>@snapshot.CollectedAt.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss") UTC · @snapshot.Engines.Count deneme</p></div><a class="button button--ghost" href="@Export" download="alpheon-toplam-risk.json">JSON indir</a></div>
+        <div class="portfolio-engines">@foreach (var engine in snapshot.Engines)
+        {
+            <label class="portfolio-engine"><input type="checkbox" checked="@(!excluded.Contains(engine.EngineId))" @onchange="e => Toggle(engine.EngineId, e)" /><span><strong>@engine.Name</strong><small>@engine.SettlementAsset · @Status(engine.Status) · @engine.Positions.Count açık işlem</small><small>@(engine.Message ?? "Son kapanmış mum fiyatıyla hesaplanır.")</small><small>Gözlem: @(engine.ObservedAt?.ToUniversalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss") ?? "Bilinmiyor") UTC</small></span></label>
+        }</div>
+        @if (snapshot.Engines.Count == 0) { <p>Başlamış sanal deneme bulunamadı. Henüz ölçülebilir toplam risk yok.</p> }
+        <p class="portfolio-note">İşaretini kaldırdığın denemeler yalnızca bu ekrandaki toplamdan çıkarılır. Borsa test hesabındaki @snapshot.ExcludedTestnetDeployments deneme burada sayılmaz; onları <a href="/uygulama/islemler">İşlemler</a> ekranında izleyebilirsin.</p>
+        </article>
+        </div></details>
+        <details class="progressive-panel"><summary>İnceleme eşikleri ve karşılaştırma aralığı</summary><div class="progressive-panel__body portfolio-controls"><label>Benzerlik için geçmiş süre<select @bind="days" @bind:after="Load" disabled="@busy"><option value="30">30 gün</option><option value="90">90 gün</option></select></label><label>Zarar durdurma riski eşiği (%)<input type="number" min="0.1" max="100" step="0.1" @bind="riskLimit" /></label><label>Açık işlem büyüklüğü eşiği (%)<input type="number" min="1" max="1000" @bind="grossLimit" /></label><label>Tek coin eşiği (%)<input type="number" min="1" max="100" @bind="coinLimit" /></label></div></details>
+        <p class="portfolio-note">Her sanal denemenin bakiyesi ayrıdır; burada aynı para birimindeki bakiyeler toplanır. Uyarı eşikleri yalnızca bu ekran içindir, stratejini değiştirmez. Zarar durdurma hesabı ani fiyat sıçramalarını ve masrafları içermez.</p>
+    }
+</section>
+@code {
+    private readonly CancellationTokenSource lifetime = new();
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+    private WorkspaceRiskSnapshot? snapshot;
+    private string? error; private bool busy; private int days = 30; private string asset = "USDT";
+    private decimal riskLimit = 2, grossLimit = 90, coinLimit = 50;
+    private readonly HashSet<Guid> excluded = [];
+    private IEnumerable<RiskEngine> Included => snapshot?.Engines.Where(x => !excluded.Contains(x.EngineId)) ?? [];
+    private string[] SettlementAssets => snapshot?.Engines.Select(x => x.SettlementAsset).Distinct().Order().ToArray() ?? [];
+    private RiskAsset? Selected => WorkspaceRiskCalculator.Aggregate(Included).FirstOrDefault(x => x.Asset == asset);
+    private IReadOnlyList<RiskCorrelation> Correlations => WorkspaceRiskCalculator.Correlations(Included.Where(x => x.SettlementAsset == asset));
+    private string Export => "data:application/json;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { snapshot, excludedEngines = excluded, riskLimit, grossLimit, coinLimit, totals = WorkspaceRiskCalculator.Aggregate(Included), correlations = Correlations })));
+    private static string Money(decimal value) => value.ToString("N2", Tr);
+    private static string Share(decimal value, decimal equity) => equity > 0 ? (value / equity * 100).ToString("N2", Tr) : "—";
+    private static string Status(string status) => status switch { "fresh" => "Güncel", "stale" => "Fiyat eski veya eksik", "duplicate" => "İki kez sayılmadı", _ => "Risk bilinmiyor" };
+    private void Toggle(Guid id, ChangeEventArgs e) { if (e.Value is true) excluded.Remove(id); else excluded.Add(id); }
+    protected override Task OnInitializedAsync() => Load();
+    private async Task Load()
+    {
+        busy = true; error = null; snapshot = null;
+        try { var c = await WorkspaceContext.RequireAsync(); snapshot = await Risk.ReadAsync(c.WorkspaceId, c.UserId, days, lifetime.Token); if (!SettlementAssets.Contains(asset)) asset = SettlementAssets.FirstOrDefault() ?? ""; }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException ex) { error = ex.Message; }
+        catch (Exception ex) { Logger.LogWarning(ex, "Toplam risk okunamadı."); error = "Risk bilgileri okunamadı. Yeniden dene; toplam risk henüz bilinmiyor."; }
+        finally { busy = false; }
+    }
+    public void Dispose() { lifetime.Cancel(); lifetime.Dispose(); }
+}

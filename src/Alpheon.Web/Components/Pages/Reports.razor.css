@@ -1,0 +1,68 @@
+.report-kpis { display: grid; gap: 0; margin-block-end: 1.5rem; border-block: 1px solid var(--app-line); }
+.report-kpis article { min-inline-size: 0; padding: 1.25rem 1rem; border-radius: 0; background: transparent; box-shadow: none; }
+.report-kpis span, .report-kpis small, .report-kpis strong { display: block; }
+.report-kpis span { color: var(--app-muted); font-size: 0.8125rem; }
+.report-kpis strong { margin-block-start: 0.35rem; font: 1.55rem/1 var(--font-display); color: var(--app-ink); }
+.report-kpis small { margin-block-start: 0.35rem; overflow-wrap: anywhere; color: var(--app-muted); font-size: 0.8125rem; }
+.reports-grid, .reports-side { display: grid; gap: 1rem; }
+.reports-main { min-inline-size: 0; }
+.comparison-report-list { display: grid; gap: 1rem; margin-block-start: 0.9rem; }
+.comparison-report { display: grid; gap: 0.75rem; padding-block-start: 0.9rem; border-block-start: 1px solid var(--app-line); }
+.comparison-report:first-child { padding-block-start: 0; border-block-start: 0; }
+.comparison-report__head { display: flex; flex-wrap: wrap; gap: 0.65rem; justify-content: space-between; align-items: flex-start; }
+.comparison-report__head strong, .comparison-report__head span { display: block; }
+.comparison-report__head strong { font-size: 0.8125rem; }
+.comparison-report__head div > span { margin-block-start: 0.2rem; color: var(--app-muted); font: 0.8125rem/1.4 var(--font-mono); }
+.comparison-report__runs { display: grid; gap: 0.55rem; }
+.comparison-report__runs > div { display: grid; gap: 0.3rem; min-inline-size: 0; padding: 0.75rem; border-radius: 0.8rem; background: var(--app-canvas); }
+.comparison-report__runs strong { font-size: 0.8125rem; }
+.comparison-report__runs span, .comparison-report__runs small { overflow-wrap: anywhere; color: var(--app-muted); font-size: 0.8125rem; }
+.comparison-report__runs b { color: var(--app-ink); }
+.cost-drilldown { margin-block: 0.35rem; border: 1px solid var(--app-line); border-radius: 0.7rem; background: var(--app-surface); overflow: clip; }
+.cost-drilldown summary { min-block-size: 2.75rem; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.55rem 0.65rem; cursor: pointer; list-style: none; }
+.cost-drilldown summary::-webkit-details-marker { display: none; }
+.cost-drilldown summary span { color: var(--app-ink); font-weight: 720; }
+.cost-drilldown summary b { color: var(--app-danger); font-size: 0.8125rem; }
+.cost-drilldown summary b[data-pass="true" i] { color: var(--app-accent-deep); }
+.cost-equation { display: grid; gap: 0.35rem; padding: 0 0.65rem 0.65rem; }
+.cost-equation > div { display: flex; justify-content: space-between; gap: 0.65rem; padding-block: 0.35rem; border-block-end: 1px solid var(--app-line); }
+.cost-equation span, .cost-equation strong { font-size: 0.8125rem; }
+.cost-equation strong { text-align: end; }
+.cost-drilldown > p { margin: 0; padding: 0 0.65rem 0.65rem; color: var(--app-muted); font-size: 0.8125rem; line-height: 1.4; }
+.cost-drilldown > .cost-warning { color: var(--app-danger); }
+.artifact-links { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-block: 0.35rem; }
+.artifact-links a { min-block-size: 2.75rem; display: inline-flex; align-items: center; padding-inline: 0.7rem; border: 1px solid var(--app-line); border-radius: 0.55rem; background: var(--app-surface); color: var(--app-accent-deep); font-size: 0.8125rem; font-weight: 720; text-decoration: none; }
+.artifact-links a:hover { border-color: var(--app-accent-deep); }
+.artifact-links .artifact-link--primary { border-color: var(--app-accent-deep); background: var(--app-accent-deep); color: white; }
+.artifact-links .artifact-link--primary:hover { filter: brightness(0.94); }
+.artifact-plan-note { display: block; padding-block: 0.25rem; }
+.gate-note { margin: 0.85rem 0 0; color: var(--app-muted); font-size: 0.8125rem; line-height: 1.5; }
+.deployment-report-list { display: grid; margin-block-start: 0.7rem; }
+.deployment-report-list > div { display: grid; gap: 0.2rem; padding-block: 0.7rem; border-block-end: 1px solid var(--app-line); }
+.deployment-report-list strong { font-size: 0.8125rem; }
+.deployment-report-list span, .deployment-report-list small, .deployment-report-list > p { margin: 0; color: var(--app-muted); font-size: 0.8125rem; }
+.recent-runs, .recent-trials { min-inline-size: 0; margin-block: 1rem 0; }
+.run-table { display: grid; margin-block-start: 0.75rem; }
+.run-table > div[role="row"] { display: grid; gap: 0.4rem; padding-block: 0.75rem; border-block-end: 1px solid var(--app-line); }
+.run-table span, .run-table strong, .run-table small { display: block; min-inline-size: 0; overflow-wrap: anywhere; }
+.run-table span { color: var(--app-muted); font-size: 0.8125rem; }
+.run-table strong { color: var(--app-ink); font-size: 0.8125rem; }
+.run-table small { margin-block-start: 0.15rem; font-size: 0.8125rem; }
+@media (min-width: 40rem) {
+  .report-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .comparison-report__runs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .run-table > div[role="row"] { grid-template-columns: minmax(10rem, 1.4fr) repeat(3, minmax(0, 1fr)); align-items: center; }
+}
+@media (min-width: 64rem) {
+  .reports-grid { grid-template-columns: minmax(0, 1.5fr) minmax(18rem, 0.7fr); align-items: stretch; }
+  .comparison-report__runs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.recent-runs .run-table span, .recent-runs .run-table strong, .recent-runs .run-table small { font-size: .875rem; line-height: 1.55; }
+.recent-runs .run-table a { display: inline-flex; align-items: center; min-block-size: 2.75rem; color: var(--app-accent-deep); }
+
+.deployment-report-list > div:last-child { border-block-end: 0; }
+.deployment-report-list > .empty-state, .run-table > .empty-state { min-block-size: 8rem; }
+.reports-section-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; margin: 2rem 0 .25rem; color: var(--app-ink); font-size: 1rem; font-weight: 650; letter-spacing: -0.02em; }
+.reports-section-title span { color: var(--app-muted); font-size: .8125rem; font-weight: 500; }
+section > .progressive-panel { margin-block: .75rem 0; }

@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Alpheon.Web\Alpheon.Web.csproj" />
     <ProjectReference Include="..\..\src\Alpheon.Application\Alpheon.Application.csproj" />
     <ProjectReference Include="..\..\src\Alpheon.Contracts\Alpheon.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Alpheon.Domain\Alpheon.Domain.csproj" />

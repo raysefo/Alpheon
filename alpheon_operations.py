@@ -100,23 +100,31 @@ class TelegramNotifier:
         self.chat_id = chat_id or os.environ.get("ALPHEON_TELEGRAM_CHAT_ID")
         self.timeout = timeout
         self.session = session or requests.Session()
+        self.outbox_only = os.environ.get("ALPHEON_NOTIFICATION_OUTBOX_ONLY", "").strip() == "1"
 
     @property
     def enabled(self) -> bool:
-        return bool(self.token and self.chat_id)
+        return self.outbox_only or bool(self.token and self.chat_id)
 
-    def send(self, event_key: str, message: str) -> bool:
+    def send(self, event_key: str, message: str, notification_kind: str = "position_lifecycle") -> bool:
+        if self.outbox_only:
+            return self.ledger.queue_notification(event_key, notification_kind, message)
         if not self.enabled or self.ledger.alert_was_sent(event_key):
             return False
-        response = self.session.post(
-            f"https://api.telegram.org/bot{self.token}/sendMessage",
-            json={"chat_id": self.chat_id, "text": message, "disable_web_page_preview": True},
-            timeout=self.timeout,
-        )
-        response.raise_for_status()
-        payload: Any = response.json()
+        try:
+            response = self.session.post(
+                f"https://api.telegram.org/bot{self.token}/sendMessage",
+                json={"chat_id": self.chat_id, "text": message, "disable_web_page_preview": True},
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload: Any = response.json()
+        except (requests.RequestException, ValueError):
+            # Request exceptions can contain the full bot-token URL and provider
+            # payloads are untrusted. Never let either cross the module interface.
+            raise RuntimeError("telegram_delivery_failed") from None
         if not isinstance(payload, dict) or not payload.get("ok"):
-            raise RuntimeError(f"Telegram mesajı kabul edilmedi: {payload}")
+            raise RuntimeError("telegram_delivery_rejected")
         self.ledger.mark_alert_sent(event_key, "TELEGRAM", message)
         return True
 

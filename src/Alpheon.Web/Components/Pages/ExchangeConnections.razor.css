@@ -1,0 +1,79 @@
+.exchange-layout, .exchange-stack { display: grid; gap: 1rem; }
+.order-history { margin-block-start: 1rem; min-inline-size: 0; font-size: 1rem; line-height: 1.5; }
+.order-history p { max-inline-size: 70ch; }
+.order-cards { display: grid; gap: 1rem; }
+.order-cards article { min-inline-size: 0; padding: 1rem; border: 1px solid var(--app-line); border-radius: 0.875rem; overflow-wrap: anywhere; }
+.order-cards h3 { font-size: 1rem; margin-block: 0 0.5rem; }
+.order-cards dl { display: grid; gap: 0.875rem; }
+.order-cards dt { color: var(--app-muted); font-size: 0.875rem; }
+.order-cards dd { margin: 0; }
+.history-button { min-block-size: 2.75rem; min-inline-size: 2.75rem; padding: 0.5rem 1rem; margin-block-start: 0.875rem; border: 1px solid var(--app-line); border-radius: 0.5rem; background: var(--app-surface); color: var(--app-ink); font: inherit; cursor: pointer; }
+.history-button:disabled { opacity: 0.55; cursor: default; }
+.recovery-confirm { display: grid; gap: 0.5rem; margin-block-start: 0.875rem; padding: 0.875rem; border: 1px solid oklch(0.72 0.12 65); border-radius: 0.75rem; background: oklch(0.96 0.04 75); color: oklch(0.4 0.08 55); }
+.recovery-confirm p { margin: 0; }
+.recovery-confirm > div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.recovery-confirm .history-button { margin-block-start: 0; }
+.history-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+@media (min-width: 48rem) { .order-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.connect-card { min-inline-size: 0; }
+.surface-head { flex-wrap: wrap; }
+.surface-head p { font-size: 0.875rem; line-height: 1.5; }
+.workspace-head .badge { font-size: 0.875rem; }
+.security-callout { display: grid; gap: 0.25rem; margin-block-start: 0.9rem; padding: 0.875rem 1rem; border-inline-start: 2px solid #c6954c; border-radius: 0 0.5rem 0.5rem 0; background: #fcf7ef; color: #785320; }
+.security-callout strong { font-size: 0.875rem; font-weight: 600; }
+.security-callout span { font-size: 0.8125rem; line-height: 1.6; }
+.security-callout--two-factor { background: var(--app-surface-soft); border-inline-start-color: var(--app-line-strong); color: var(--app-ink-soft); }
+.security-callout--two-factor a { color: inherit; font-weight: 750; }
+.connection-form { display: grid; gap: 0.875rem; margin-block-start: 1rem; }
+.connection-form label { display: grid; gap: 0.4rem; color: var(--app-muted); font-size: 0.875rem; font-weight: 680; }
+.connection-form input, .connection-form select { inline-size: 100%; min-block-size: 2.75rem; padding-inline: 0.875rem; border: 1px solid var(--app-line); border-radius: 0.875rem; background: var(--app-surface); color: var(--app-ink); font: inherit; font-size: 1rem; min-inline-size: 0; font-weight: 500; }
+.form-note { margin: 0.85rem 0; color: var(--app-muted); font-size: 0.875rem; line-height: 1.5; }
+.connect-button { display: flex; inline-size: fit-content; max-inline-size: 100%; min-block-size: 2.75rem; font-size: 1rem; white-space: normal; }
+.connection-feedback { margin-block-start: 0.875rem; padding: 0.875rem; border-radius: 0.875rem; background: oklch(0.94 0.045 25); color: oklch(0.43 0.13 25); font-size: 1rem; }
+.connection-feedback[data-success="true" i] { background: oklch(0.92 0.05 165); color: oklch(0.36 0.1 165); }
+.page-feedback { margin-block: 0 1rem; }
+.connection-list { display: grid; margin-block-start: 0.875rem; }
+.connection-list > div { padding-block: 0.875rem; border-block-end: 1px solid var(--app-line); }
+.connection-title { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.connection-title strong { font-size: 1rem; }
+.connection-title span { padding: 0.25rem 0.5rem; border-radius: 999px; background: oklch(0.94 0.045 65); color: oklch(0.46 0.1 55); font-size: 0.875rem; font-weight: 720; }
+.connection-title span[data-healthy="true" i] { background: oklch(0.9 0.065 165); color: oklch(0.35 0.1 165); }
+.connection-list p, .connection-list small { display: block; margin: 0.3rem 0 0; color: var(--app-muted); font-size: 0.875rem; }
+.connection-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.65rem; }
+.connection-actions button { min-block-size: 2.75rem; padding-inline: 0.65rem; border: 1px solid var(--app-line); border-radius: 0.65rem; background: transparent; color: var(--app-accent-deep); font-size: 1rem; font-weight: 720; cursor: pointer; }
+.connection-actions .danger { color: oklch(0.48 0.16 25); }
+.empty-copy { color: var(--app-muted); font-size: 0.875rem; }
+.live-gate { background: var(--app-surface-soft); box-shadow: none; }
+.live-gate h2 { margin: 0.4rem 0 0; font-size: 1.2rem; }
+.live-gate ul { display: grid; gap: 0.5rem; margin: 0.8rem 0 0; padding-inline-start: 1.1rem; color: var(--app-muted); font-size: 1rem; line-height: 1.5; }
+.testnet-promotion { margin-block-start: 1rem; min-inline-size: 0; }
+.promotion-empty { display: grid; gap: 0.35rem; margin-block-start: 1rem; padding: 1rem; border-radius: 0.85rem; background: var(--app-raised); }
+.promotion-empty strong { color: var(--app-ink); font-size: 1rem; }
+.promotion-empty span, .promotion-empty a { color: var(--app-muted); font-size: 0.875rem; line-height: 1.5; }
+.promotion-empty a { min-block-size: 2.75rem; display: inline-flex; align-items: center; color: var(--app-accent-deep); font-weight: 700; text-decoration: none; }
+.promotion-form { display: grid; gap: 0.875rem; margin-block-start: 1rem; }
+.promotion-form label { display: grid; gap: 0.4rem; color: var(--app-muted); font-size: 0.875rem; font-weight: 680; }
+.promotion-form select { inline-size: 100%; min-inline-size: 0; font: inherit; font-size: 1rem; min-block-size: 2.75rem; padding-inline: 0.875rem; border: 1px solid var(--app-line); border-radius: 0.875rem; background: var(--app-surface); color: var(--app-ink); }
+.promotion-form .button { min-block-size: 2.75rem; }
+.testnet-status-list { display: grid; gap: 0.875rem; margin-block-start: 1rem; }
+.testnet-status-list article { padding: 0.9rem; border: 1px solid var(--app-line); border-radius: 0.85rem; }
+.testnet-status-list article > div { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; justify-content: space-between; gap: 0.6rem; }
+.testnet-status-list strong { color: var(--app-ink); font-size: 1rem; }
+.testnet-status-list article > div span { min-inline-size: 0; overflow-wrap: anywhere; color: var(--app-accent-deep); font-size: 1rem; line-height: 1.5; font-weight: 700; }
+.testnet-status-list dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin: 0.8rem 0 0; }
+.testnet-status-list dl div { min-inline-size: 0; }
+.testnet-status-list dt { color: var(--app-muted); font-size: 1rem; line-height: 1.5; }
+.testnet-status-list dd { margin: 0.15rem 0 0; overflow-wrap: anywhere; color: var(--app-ink); font: 1rem/1.5 var(--font-mono); }
+.testnet-status-list article > .status-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0.5rem; }
+@media (min-width: 48rem) { .connection-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } .connection-form .wide { grid-column: 1 / -1; } }
+@media (min-width: 48rem) { .promotion-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; } .promotion-form .button { grid-column: 1 / -1; } .testnet-status-list dl { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 68rem) { .promotion-form { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; } .promotion-form .button { grid-column: auto; } }
+
+.exchange-layout > .progressive-panel, main .progressive-panel { margin-block: 0; }
+.connection-list > div:last-child { border-block-end: 0; }
+.live-gate > p { margin: 0.5rem 0 0; color: var(--app-muted); font-size: 0.875rem; }
+.exchange-section-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; margin: 2rem 0 .75rem; color: var(--app-ink); font-size: 1rem; font-weight: 650; letter-spacing: -0.02em; }
+.exchange-section-title span { color: var(--app-muted); font-size: .8125rem; font-weight: 500; }
+.exchange-section-title ~ .progressive-panel + .progressive-panel { margin-block-start: .75rem; }
+.progressive-panel__body > .testnet-promotion, .progressive-panel__body > .live-gate { margin: 0; padding: 0; box-shadow: none; background: transparent; }
+@media (max-width: 47.99rem) { .connection-actions button, .connect-button { flex: 1 1 100%; inline-size: 100%; } }

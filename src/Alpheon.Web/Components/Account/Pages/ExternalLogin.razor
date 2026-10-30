@@ -1,4 +1,4 @@
-﻿@page "/Account/ExternalLogin"
+@page "/Account/ExternalLogin"
 
 @using System.ComponentModel.DataAnnotations
 @using System.Security.Claims
@@ -33,12 +33,12 @@
         <EditForm Model="Input" OnValidSubmit="OnValidSubmitAsync" FormName="confirmation" method="post">
             <DataAnnotationsValidator />
             <ValidationSummary class="text-danger" role="alert" />
-            <div class="form-floating mb-3">
-                <InputText @bind-Value="Input.Email" id="Input.Email" class="form-control" autocomplete="email" placeholder="ad@ornek.com" />
+            <div class="field">
                 <label for="Input.Email" class="form-label">E-posta adresi</label>
+                <InputText @bind-Value="Input.Email" id="Input.Email" class="form-control" autocomplete="email" placeholder="ad@ornek.com" />
                 <ValidationMessage For="() => Input.Email" />
             </div>
-            <button type="submit" class="w-100 btn btn-lg btn-primary">Kaydı tamamla</button>
+            <button type="submit" class="button auth-submit">Kaydı tamamla</button>
         </EditForm>
     </div>
 </div>
@@ -202,7 +202,7 @@
     {
         if (!UserManager.SupportsUserEmail)
         {
-            throw new NotSupportedException("The default UI requires a user store with email support.");
+            throw new NotSupportedException("Bu kullanıcı arayüzü e-posta destekleyen bir kullanıcı deposu gerektirir.");
         }
         return (IUserEmailStore<ApplicationUser>)UserStore;
     }

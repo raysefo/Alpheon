@@ -1,0 +1,23 @@
+.notification-layout { display: grid; gap: 1rem; }
+.delivery-card { align-self: start; }
+.delivery-field { display: grid; gap: 0.4rem; margin-block-start: 0.85rem; color: var(--app-muted); font-size: 0.8125rem; font-weight: 680; }
+.delivery-field input, .delivery-field select { inline-size: 100%; min-inline-size: 0; min-block-size: 2.75rem; padding-inline: 0.7rem; border: 1px solid var(--app-line); border-radius: 0.75rem; background: var(--app-surface); color: var(--app-ink); font: inherit; font-size: 1rem; font-weight: 500; }
+.delivery-field input:disabled, .delivery-field select:disabled, .toggle:disabled { cursor: not-allowed; opacity: 0.52; }
+.quiet-grid { display: grid; gap: 0.7rem; }
+.delivery-note { margin: 0.9rem 0; padding: 0.75rem; border-radius: 0.75rem; background: oklch(0.96 0.03 165); color: var(--app-muted); font-size: 0.8125rem; line-height: 1.5; }
+.delivery-card .button { display: flex; inline-size: fit-content; max-inline-size: 100%; margin-inline: auto; min-block-size: 2.75rem; }
+.notification-feedback { margin-block-start: 0.8rem; padding: 0.75rem; border-radius: 0.75rem; background: oklch(0.94 0.045 25); color: oklch(0.43 0.13 25); font-size: 0.8125rem; }
+.notification-feedback[data-success="true" i] { background: oklch(0.92 0.05 165); color: oklch(0.36 0.1 165); }
+.notification-events, .delivery-card { min-inline-size: 0; }
+.notification-toggle { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; min-block-size: 2.75rem; padding: .4rem; border: 0; border-radius: .5rem; background: transparent; color: var(--app-ink); font: inherit; font-size: .875rem; cursor: pointer; }
+.notification-toggle .toggle { display: inline-block; pointer-events: none; background: transparent; }
+.notification-toggle:disabled { cursor: wait; opacity: .65; }
+.notification-toggle:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.notification-events .settings-row { align-items: flex-start; gap: .5rem; flex-wrap: wrap; }
+.notification-events .settings-row > div { flex: 1 1 12rem; }
+.notification-events .notification-feedback { margin-block: 0 .75rem; }
+.schedule-help, .schedule-unsaved { font-size: .875rem; line-height: 1.6; color: var(--app-muted); }
+.schedule-unsaved { font-weight: 650; color: var(--app-ink); }
+.delivery-card .quiet-clear { margin-block-start: .75rem; }
+@media (min-width: 48rem) { .quiet-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 64rem) { .notification-layout { grid-template-columns: minmax(0, 1.45fr) minmax(18rem, 0.7fr); align-items: start; } }

@@ -1,0 +1,60 @@
+@page "/rapor-dogrula/{Code}"
+@using Alpheon.Application
+@using Microsoft.AspNetCore.RateLimiting
+@attribute [EnableRateLimiting("report-verification")]
+@inject IBacktestEvidenceAttestationService Attestations
+
+<PageTitle>Backtest raporu doğrulama — Alpheon</PageTitle>
+<HeadContent><meta name="robots" content="noindex,nofollow" /></HeadContent>
+
+<section class="section section--paper verification-page">
+    <div class="shell verification-shell">
+        <p class="eyebrow">Alpheon kanıt merkezi</p>
+        @if (!loaded)
+        {
+            <h1>Rapor doğrulanıyor…</h1>
+            <p class="section-copy">Yayımlanmış kanıt kaydı güvenli biçimde kontrol ediliyor.</p>
+        }
+        else if (evidence is null)
+        {
+            <h1>Rapor doğrulanamadı</h1>
+            <p class="section-copy">Kod geçersiz, süresi dolmuş veya kayıt kullanımdan kaldırılmış olabilir. Güvenlik nedeniyle ayrıntı paylaşılmıyor.</p>
+        }
+        else
+        {
+            <div class="verification-status verification-status--ok"><span class="status-dot"></span> Sunucu kaydıyla eşleşti</div>
+            <h1>@evidence.StrategyName <span>v@evidence.VersionNumber</span></h1>
+            <p class="section-copy">Bu sayfa PDF içindeki değişmez özet ve SHA-256 değerlerinin Alpheon’da yayımlanan kayıtla eşleştiğini gösterir.</p>
+            <dl class="verification-grid">
+                <div><dt>Test dönemi</dt><dd>@evidence.StartAt.ToString("dd'/'MM'/'yyyy HH:mm") – @evidence.EndAt.ToString("dd'/'MM'/'yyyy HH:mm") UTC</dd></div>
+                <div><dt>Karar kapıları</dt><dd>@(evidence.AllGatesPassed ? "Geçti" : "Geçmedi")</dd></div>
+                <div><dt>Piyasa / settlement</dt><dd>@evidence.MarketType · @evidence.SettlementAsset</dd></div>
+                <div><dt>Seçili pariteler</dt><dd>@string.Join(", ", evidence.Instruments)</dd></div>
+                <div><dt>Motor / veri seti</dt><dd>@evidence.EngineVersion · @evidence.DataSetId</dd></div>
+                <div><dt>Yayımlanma / geçerlilik</dt><dd>@evidence.IssuedAt.ToString("dd'/'MM'/'yyyy HH:mm") – @evidence.ValidUntil.ToString("dd'/'MM'/'yyyy HH:mm") UTC</dd></div>
+            </dl>
+            <h2>Kanıt hash’leri</h2>
+            <dl class="verification-hashes">
+                @foreach (var item in evidence.EvidenceHashes)
+                {
+                    <div><dt>@item.Key</dt><dd>@item.Value</dd></div>
+                }
+            </dl>
+            <div class="verification-note"><strong>Sınır:</strong> Bu doğrulama yatırım tavsiyesi, gelecek getiri garantisi, nitelikli elektronik imza veya PAdES sertifika imzası değildir.</div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public string? Code { get; set; }
+    private BacktestEvidenceVerification? evidence;
+    private bool loaded;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        loaded = false;
+        evidence = null;
+        evidence = await Attestations.VerifyAsync(Code);
+        loaded = true;
+    }
+}

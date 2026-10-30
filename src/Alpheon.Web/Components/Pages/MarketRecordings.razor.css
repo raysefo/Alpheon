@@ -1,0 +1,45 @@
+.recordings-page { min-width: 0; }
+.recordings-page ::deep .date-field input { font-size: 1rem; }
+.recordings-summary { margin-block: 1.5rem; padding: 1rem 1.25rem; border: 1px solid var(--app-line); border-radius: .8rem; background: var(--app-surface); }
+.recordings-summary > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem; }
+.recordings-summary span, .recordings-summary p, .recording-hint, .recording-result-count { color: var(--app-muted); font-size: .875rem; line-height: 1.6; }
+.recordings-summary p { margin-block: .6rem 0; }
+.recording-result-count { overflow-wrap: anywhere; }
+.recordings-summary progress { display: block; width: 100%; height: .55rem; margin-top: .8rem; accent-color: var(--app-accent, #146b57); }
+.recording-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-bottom: 1.25rem; }
+.recording-filters label, .recording-editor label { display: grid; gap: .4rem; min-width: 0; font-size: .875rem; }
+.recordings-page input, .recordings-page select, .recordings-page textarea { min-width: 0; width: 100%; min-height: 2.75rem; padding: .65rem .75rem; border: 1px solid var(--app-line); border-radius: .6rem; background: var(--app-surface); color: var(--app-ink); font: inherit; font-size: 1rem; box-sizing: border-box; }
+.recordings-page textarea { resize: vertical; min-height: 7rem; }
+.recordings-page input:focus-visible, .recordings-page select:focus-visible, .recordings-page textarea:focus-visible { outline: 2px solid #146b57; outline-offset: 2px; }
+.recording-filter-actions, .recording-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .6rem; }
+.recordings-page .button { min-height: 2.75rem; margin: 0; width: auto; max-width: 100%; white-space: normal; text-align: center; }
+.recording-list { display: grid; gap: 1rem; }
+.recording-card { min-width: 0; padding: 1.15rem; border: 1px solid var(--app-line); border-radius: .9rem; background: var(--app-surface); }
+.recording-card-head { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; }
+.recording-card-head > div { min-width: 0; }
+.recording-card h2 { font-size: 1.1rem; line-height: 1.5; margin: .2rem 0; overflow-wrap: anywhere; }
+.recording-symbol { margin: 0; font-size: .875rem; color: var(--app-muted); }
+.recording-badge { flex-shrink: 0; padding: .3rem .6rem; border: 1px solid #bdd8cb; border-radius: .4rem; background: #eef7f1; color: #19543d; font-size: .875rem; }
+.recording-badge[data-integrity=invalid], .recording-badge[data-integrity=unavailable] { border-color: #dfb9bf; background: #fff3f3; color: #8b293b; }
+.recording-badge[data-integrity=gaps], .recording-badge[data-integrity=in_use] { border-color: #e0c99c; background: #fff8e9; color: #765015; }
+.recording-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; margin-block: 1.25rem; }
+.recording-stats > div { min-width: 0; }
+.recording-stats dt { font-size: .875rem; color: var(--app-muted); margin-bottom: .2rem; }
+.recording-stats dd { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.recording-note { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.6; border-left: 3px solid var(--app-line); padding-left: .8rem; max-height: 10rem; overflow-y: auto; }
+.recording-editor, .recording-confirm { display: grid; gap: 1rem; margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--app-line); border-radius: .7rem; background: var(--app-bg, #f6faf8); }
+.recording-editor span { color: var(--app-muted); font-size: .875rem; }
+.recording-confirm { border-color: #dfb9bf; }
+.recording-confirm strong { overflow-wrap: anywhere; }
+.recording-confirm p { margin: 0; font-size: .875rem; }
+.recording-delete { color: #8b293b; background: #fff6f6; border: 1px solid #dfb9bf; }
+.recording-delete:hover { background: #fde7e9; color: #732030; }
+.recording-error { color: #a02d40; line-height: 1.6; overflow-wrap: anywhere; }
+.recording-message { color: #19543d; line-height: 1.6; }
+.recording-empty { padding: 2rem 1rem; text-align: center; border: 1px dashed var(--app-line); border-radius: .8rem; }
+.recording-empty h2 { font-size: 1.1rem; }
+@media (min-width: 768px) { .recording-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } .recording-search { grid-column: span 2; } .recording-card-head { flex-direction: row; justify-content: space-between; align-items: flex-start; } .recording-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } .recording-card { padding: 1.4rem; } }
+@media (forced-colors: active) { .recording-badge, .recording-editor, .recording-confirm, .recordings-page input, .recordings-page textarea, .recordings-page select { border: 1px solid CanvasText; } }
+@media (max-width: 47.99rem) { .recording-filter-actions > .button, .recording-actions > .button { flex: 1 1 8rem; } }
+.recording-empty .button { margin-inline: auto; }
+.recording-filter-actions { align-self: end; }

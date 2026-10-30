@@ -24,6 +24,16 @@ internal static class AlpheonEmailTemplates
         resetUrl,
         "Bu talebi siz oluşturmadıysanız e-postayı yok sayın; şifreniz değişmez.");
 
+    internal static EmailContent TeamInvitation(string workspaceName, string role, string invitationUrl, DateTimeOffset expiresAt) => CreateActionEmail(
+        "Alpheon — Çalışma alanı davetiniz",
+        "Güvenli ekip daveti",
+        "Alpheon kullanıcısı",
+        $"{workspaceName} çalışma alanına davet edildiniz",
+        $"Size {role} rolüyle erişim verildi. Davet {expiresAt.ToLocalTime():dd.MM.yyyy HH:mm} tarihine kadar geçerlidir.",
+        "Daveti görüntüle",
+        invitationUrl,
+        "Bağlantı tek kullanımlıktır ve yalnız bu e-postayla açılan Alpheon hesabı tarafından kabul edilebilir.");
+
     internal static EmailContent PasswordResetCode(string firstName, string resetCode)
     {
         var name = NormalizeName(firstName);

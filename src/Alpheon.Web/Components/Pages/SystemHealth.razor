@@ -1,0 +1,125 @@
+@page "/uygulama/sistem-sagligi"
+@layout AppLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@inject IWorkspaceExecutionContextAccessor WorkspaceContext
+@inject IOperationalHealthService OperationalHealth
+@inject ILogger<SystemHealth> Logger
+
+<PageTitle>Alpheon — Sistem sağlığı</PageTitle>
+
+<section aria-labelledby="health-title">
+    <div class="workspace-head">
+        <div>
+            <h1 id="health-title">Sistem sağlığı</h1>
+            <p>Sanal denemenin, testlerin ve bağlantıların çalışıp çalışmadığını kontrol et.</p>
+        </div>
+        <button class="button button--ghost" type="button" @onclick="LoadAsync" disabled="@loading">@(loading ? "Kontrol ediliyor…" : "Yeniden kontrol et")</button>
+    </div>
+
+    @if (loading && summary is null)
+    {
+        <div class="surface empty-state" role="status"><strong>Sistem durumu kontrol ediliyor</strong>Çalışma alanına ait bağlantılar kontrol ediliyor.</div>
+    }
+    else if (error is not null)
+    {
+        <div class="error-banner" role="alert"><strong>Sağlık özeti alınamadı.</strong><span>@error</span></div>
+    }
+    else if (summary is not null)
+    {
+        <article class="health-overview" data-level="@LevelKey(summary.OverallLevel)">
+            <div><span class="health-overview__pulse" aria-hidden="true"></span><div><p class="eyebrow">Genel durum</p><h2>@OverallLabel(summary.OverallLevel)</h2></div></div>
+            <p>@OverallDescription(summary.OverallLevel)</p>
+            <time datetime="@summary.GeneratedAt.ToString("O")">Son kontrol: @summary.GeneratedAt.ToLocalTime().ToString("dd'/'MM'/'yyyy HH:mm:ss")</time>
+        </article>
+
+        <div class="health-grid" aria-label="Servis sağlık kontrolleri">
+            @foreach (var item in summary.Items)
+            {
+                <article class="surface health-card" data-level="@LevelKey(item.Level)">
+                    <div class="health-card__head">
+                        <div><span class="health-card__dot" aria-hidden="true"></span><h2>@item.Label</h2></div>
+                        <span class="health-badge">@LevelLabel(item.Level)</span>
+                    </div>
+                    <p>@item.Summary</p>
+                    <div class="health-card__foot">
+                        <span>@ObservedLabel(item.LastObservedAt)</span>
+                        @if (item.ActionHref is not null && item.ActionLabel is not null)
+                        {
+                            <a href="@item.ActionHref">@item.ActionLabel <span aria-hidden="true">→</span></a>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+
+        <aside class="surface safety-note">
+            <div><p class="eyebrow">Sınır</p><h2>Gerçek emir gönderimi kapalıdır.</h2></div>
+            <p>Tüm kartların sağlıklı olması paper işletimini destekler. Hukuk incelemesi, 90 günlük ve 30 kapanışlı paper kanıtı, testnet mutabakatı ve güvenlik kapıları tamamlanmadan canlı emir açılamaz.</p>
+        </aside>
+    }
+</section>
+
+@code {
+    private WorkspaceOperationalHealthSummary? summary;
+    private bool loading = true;
+    private string? error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            var context = await WorkspaceContext.RequireAsync();
+            summary = await OperationalHealth.GetAsync(context.WorkspaceId, context.UserId);
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Workspace sistem sağlığı okunamadı.");
+            error = "Sistem sağlığı şu anda doğrulanamadı. Yeni işlem başlatmadan önce yeniden kontrol edin.";
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static string LevelKey(OperationalHealthLevel level) => level switch
+    {
+        OperationalHealthLevel.Healthy => "healthy",
+        OperationalHealthLevel.Attention => "attention",
+        OperationalHealthLevel.Critical => "critical",
+        _ => "neutral"
+    };
+
+    private static string LevelLabel(OperationalHealthLevel level) => level switch
+    {
+        OperationalHealthLevel.Healthy => "Sağlıklı",
+        OperationalHealthLevel.Attention => "Dikkat",
+        OperationalHealthLevel.Critical => "Kritik",
+        _ => "Kurulmadı"
+    };
+
+    private static string OverallLabel(OperationalHealthLevel level) => level switch
+    {
+        OperationalHealthLevel.Healthy => "Paper operasyonu hazır görünüyor",
+        OperationalHealthLevel.Attention => "Kontrol edilmesi gereken noktalar var",
+        OperationalHealthLevel.Critical => "İşlem öncesinde müdahale gerekiyor",
+        _ => "Kurulum bekleniyor"
+    };
+
+    private static string OverallDescription(OperationalHealthLevel level) => level switch
+    {
+        OperationalHealthLevel.Healthy => "İzlenen bileşenlerde kritik veya gecikmiş durum bulunmadı.",
+        OperationalHealthLevel.Attention => "Paper çalışmaya devam edebilir; ilgili kartlardaki uyarıları inceleyin.",
+        OperationalHealthLevel.Critical => "Yeni paper aksiyonu almadan önce kritik kartlardaki sorunu çözün.",
+        _ => "Henüz izlenecek bir bağlantı veya deployment bulunmuyor."
+    };
+
+    private static string ObservedLabel(DateTimeOffset? observedAt) => observedAt is null
+        ? "Henüz doğrulama yok"
+        : $"Son gözlem {observedAt.Value.ToLocalTime():dd'/'MM'/'yyyy HH:mm}";
+}

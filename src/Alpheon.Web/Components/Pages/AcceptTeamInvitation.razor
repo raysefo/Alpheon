@@ -1,0 +1,35 @@
+@page "/ekip-katil"
+@layout MarketingLayout
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize]
+@inject ITeamService Teams
+@inject AuthenticationStateProvider AuthenticationState
+@inject NavigationManager Navigation
+@using System.Security.Claims
+
+<PageTitle>Alpheon — Ekip daveti</PageTitle>
+<main class="invite-page"><article class="surface invite-card"><p class="eyebrow">Workspace daveti</p><h1>@(working ? "Davet doğrulanıyor…" : succeeded ? "Workspace'e katıldınız" : "Davet kabul edilemedi")</h1><p>@message</p>@if (succeeded) { <button class="button" type="button" @onclick="OpenWorkspace">Workspace'i aç</button> } else if (!working) { <a class="button button--ghost" href="/">Ana sayfaya dön</a> }</article></main>
+
+@code {
+    [SupplyParameterFromQuery(Name = "token")] public string? Token { get; set; }
+    private bool working = true, succeeded;
+    private string message = "Tek kullanımlık davet ve oturum e-postası kontrol ediliyor.";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var principal = (await AuthenticationState.GetAuthenticationStateAsync()).User;
+            var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? throw new UnauthorizedAccessException("Oturum bulunamadı.");
+            await Teams.AcceptAsync(Token ?? string.Empty, userId);
+            succeeded = true;
+            message = "Davet kabul edildi. Bu workspace aktif çalışma alanınız olarak seçildi.";
+        }
+        catch (ArgumentException) { message = "Davet bağlantısı geçersiz."; }
+        catch (InvalidOperationException) { message = "Davet bulunamadı, daha önce kullanılmış veya süresi dolmuş olabilir."; }
+        catch (UnauthorizedAccessException) { message = "Davet yalnız giriş yapmış hedef kullanıcı tarafından kabul edilebilir."; }
+        catch (Exception) { message = "Davet şu anda doğrulanamadı. Lütfen daha sonra yeniden deneyin veya desteğe başvurun."; }
+        finally { working = false; }
+    }
+    private void OpenWorkspace() => Navigation.NavigateTo("/uygulama", forceLoad: true);
+}

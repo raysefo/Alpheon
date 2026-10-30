@@ -1,0 +1,46 @@
+<section class="market-pair" data-chart-pair data-comparison="@showComparison.ToString().ToLowerInvariant()">
+    <div class="pair-tools">
+        <button type="button" class="button button--ghost" @onclick="Toggle" aria-expanded="@showComparison.ToString().ToLowerInvariant()">@(showComparison ? "İkinci grafiği kapat" : "İkinci grafiği aç")</button>
+        @if (showComparison) { <span>Zaman aralığı, imleç ve Replay bağlı · Periyotlar bağımsız</span> }
+    </div>
+    <div class="pair-grid">
+        <div class="pair-item" data-chart-slot="primary">
+            @if (showComparison) { <h2>Ana grafik</h2> }
+            <MarketChart Symbol="@Symbol" Asset="USDT" Candles="Candles" Flow="Flow" Depth="Depth" TickSize="TickSize" DrawingContext="@DrawingContext" ChartSlot="primary" SynchronizationGroup="@group" EvidenceDiagnostics="EvidenceDiagnostics" LiveUpdates="LiveUpdates" PriceObservedAt="PriceObservedAt" PersistentAlertsEnabled="PersistentAlertsEnabled" PersistentAlerts="PersistentAlerts" CreatePriceAlert="CreatePriceAlert" UpdatePriceAlert="UpdatePriceAlert" CancelPriceAlert="CancelPriceAlert" BookmarksEnabled="BookmarksEnabled" BookmarksReady="BookmarksReady" BookmarkRecordingId="@BookmarkRecordingId" Bookmarks="Bookmarks" ReloadBookmarks="ReloadBookmarks" SaveBookmark="SaveBookmark" DeleteBookmark="DeleteBookmark" />
+        </div>
+        @if (showComparison)
+        {
+            <div class="pair-item" data-chart-slot="compare">
+                <h2>Karşılaştırma grafiği</h2>
+                <MarketChart Symbol="@Symbol" Asset="USDT" Candles="Candles" Flow="Flow" Depth="Depth" TickSize="TickSize" DrawingContext="@(DrawingContext + ":compare")" ChartSlot="compare" InitialTimeframeSeconds="60" SynchronizationGroup="@group" EvidenceDiagnostics="EvidenceDiagnostics" LiveUpdates="LiveUpdates" PriceObservedAt="PriceObservedAt" PersistentAlertsEnabled="PersistentAlertsEnabled" PersistentAlerts="PersistentAlerts" CreatePriceAlert="CreatePriceAlert" UpdatePriceAlert="UpdatePriceAlert" CancelPriceAlert="CancelPriceAlert" BookmarksEnabled="BookmarksEnabled" BookmarksReady="BookmarksReady" BookmarkRecordingId="@BookmarkRecordingId" Bookmarks="Bookmarks" ReloadBookmarks="ReloadBookmarks" SaveBookmark="SaveBookmark" DeleteBookmark="DeleteBookmark" />
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Symbol { get; set; } = "SOLUSDT";
+    [Parameter] public IReadOnlyList<CandleDto> Candles { get; set; } = [];
+    [Parameter] public IReadOnlyList<MarketFlowBar> Flow { get; set; } = [];
+    [Parameter] public decimal TickSize { get; set; } = .01m;
+    [Parameter] public string DrawingContext { get; set; } = "flow:market";
+    [Parameter] public bool EvidenceDiagnostics { get; set; }
+    [Parameter] public bool LiveUpdates { get; set; }
+    [Parameter] public DateTimeOffset? PriceObservedAt { get; set; }
+    [Parameter] public MarketDepthData? Depth { get; set; }
+    [Parameter] public bool PersistentAlertsEnabled { get; set; }
+    [Parameter] public PriceAlertChart? PersistentAlerts { get; set; }
+    [Parameter] public Func<ChartPriceAlertRequest, Task<ChartPriceAlertResult>>? CreatePriceAlert { get; set; }
+    [Parameter] public Func<ChartPriceAlertUpdateRequest, Task<ChartPriceAlertResult>>? UpdatePriceAlert { get; set; }
+    [Parameter] public Func<Guid, Task<ChartPriceAlertResult>>? CancelPriceAlert { get; set; }
+    [Parameter] public bool BookmarksEnabled { get; set; }
+    [Parameter] public bool BookmarksReady { get; set; }
+    [Parameter] public string? BookmarkRecordingId { get; set; }
+    [Parameter] public MarketFlowBookmarks? Bookmarks { get; set; }
+    [Parameter] public Func<Task<ChartBookmarkResult>>? ReloadBookmarks { get; set; }
+    [Parameter] public Func<ChartBookmarkRequest, Task<ChartBookmarkResult>>? SaveBookmark { get; set; }
+    [Parameter] public Func<Guid, string?, Task<ChartBookmarkResult>>? DeleteBookmark { get; set; }
+    private readonly string group = Guid.NewGuid().ToString("N");
+    private bool showComparison;
+    private void Toggle() => showComparison = !showComparison;
+}

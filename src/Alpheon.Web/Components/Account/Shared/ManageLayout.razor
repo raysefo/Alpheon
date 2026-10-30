@@ -1,17 +1,20 @@
 ﻿@inherits LayoutComponentBase
-@layout Alpheon.Web.Components.Layout.MainLayout
+@layout Alpheon.Web.Components.Layout.MarketingLayout
 
-<h1>Manage your account</h1>
-
-<div>
-    <h2>Change your account settings</h2>
-    <hr />
-    <div class="row">
-        <div class="col-lg-3">
-            <ManageNavMenu />
-        </div>
-        <div class="col-lg-9">
-            @Body
+<section class="account-manage section--paper">
+    <div class="shell">
+        <header class="account-manage__header">
+            <p class="eyebrow">Hesap güvenliği</p>
+            <h1>Hesabınızı yönetin</h1>
+            <p>Profil, giriş yöntemleri ve kişisel veri tercihlerinizi tek yerden yönetin.</p>
+        </header>
+        <div class="account-manage__grid">
+            <aside class="account-manage__nav" aria-label="Hesap ayarları">
+                <ManageNavMenu />
+            </aside>
+            <section class="account-manage__content">
+                @Body
+            </section>
         </div>
     </div>
-</div>
+</section>

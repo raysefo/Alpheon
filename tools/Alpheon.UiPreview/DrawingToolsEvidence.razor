@@ -1,0 +1,65 @@
+@page "/cizim-araclari-dogrulama"
+@layout Alpheon.Web.Components.Layout.AppLayout
+@using Alpheon.Contracts
+@using Alpheon.Web.Components
+@using Microsoft.AspNetCore.Components.Web
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+
+<PageTitle>Çizim ve fiyat uyarısı doğrulaması · Alpheon</PageTitle>
+<h1>Çizim ve fiyat uyarısı doğrulaması</h1>
+<p>Sentetik fiyat gözlemleri · Gerçek grafik bileşenleri · Hesap, emir ve dış bağlantı yok.</p>
+<div class="flow-actions" role="group" aria-label="Sentetik fiyat akışı">
+    <button type="button" class="button button--ghost" @onclick="() => Emit(100)">Fiyat 100</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(102)">Fiyat 102</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(98)">Fiyat 98</button>
+    <button type="button" class="button button--ghost" @onclick="() => live = false">Kaydı durdur</button>
+    <button type="button" class="button button--ghost" @onclick="Resume">Canlı duruma dön</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(102, gap: true)">Kesintili gözlem</button>
+    <button type="button" class="button button--ghost" @onclick="HiddenGap">Ara dilimde kesinti</button>
+    <button type="button" class="button button--ghost" @onclick="InvalidFlow">Bozuk akış tutarı</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(102, age: -60)">Eski gözlem</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(102, age: 60)">Gelecek gözlem</button>
+    <button type="button" class="button button--ghost" @onclick="Repeat">Aynı gözlemi yinele</button>
+    <button type="button" class="button button--ghost" @onclick="() => Emit(-1)">Bozuk son mum</button>
+    <button type="button" class="button button--ghost" @onclick="SwitchSymbol">Sembolü değiştir</button>
+    <button type="button" class="button button--ghost" @onclick="SwitchScope">Oturumu değiştir</button>
+</div>
+<p role="status" data-evidence-quote data-price="@current" data-live="@live.ToString().ToLowerInvariant()" data-observed-at="@observedAt.ToUnixTimeMilliseconds()">@symbol · @(live ? "Canlı sentetik akış" : "Durdurulmuş sentetik kayıt") · Son gözlem: @current</p>
+<MarketChartPair Symbol="@symbol" Candles="candles" Flow="flow" TickSize=".01m" DrawingContext="@scope" LiveUpdates="live" PriceObservedAt="observedAt" EvidenceDiagnostics="true" />
+
+@code {
+    private string symbol = "SOLUSDT", scope = "flow:tools-evidence";
+    private IReadOnlyList<CandleDto> candles = [];
+    private IReadOnlyList<MarketFlowBar> flow = [];
+    private DateTimeOffset observedAt;
+    private bool live = true;
+    private decimal current = 100;
+
+    protected override void OnInitialized() => Seed();
+    private void Seed()
+    {
+        observedAt = DateTimeOffset.UtcNow;
+        var end = observedAt.ToUnixTimeSeconds() / 5 * 5;
+        candles = Enumerable.Range(0, 180).Select(i =>
+        {
+            var price = i == 179 ? 100m : 100m + (decimal)Math.Sin(i / 12d);
+            return new CandleDto(symbol, DateTimeOffset.FromUnixTimeSeconds(end - (179 - i) * 5), price, 105m, 95m, price, 10m);
+        }).ToArray();
+        flow = candles.Select(c => new MarketFlowBar(c.Timestamp, 600m, 400m, false)).ToArray();
+        current = 100;
+    }
+    private void Emit(decimal price, bool gap = false, int age = 0)
+    {
+        observedAt = DateTimeOffset.UtcNow.AddSeconds(age);
+        var time = DateTimeOffset.FromUnixTimeSeconds(observedAt.ToUnixTimeSeconds() / 5 * 5);
+        candles = candles.Where(c => c.Timestamp < time).Append(new CandleDto(symbol, time, 100m, Math.Max(105m, price), Math.Min(95m, price), price, 10m)).ToArray();
+        flow = flow.Where(f => f.Timestamp < time).Append(new MarketFlowBar(time, 600m, 400m, true, Discontinuous: gap)).ToArray();
+        current = price;
+    }
+    private void Resume() { live = true; Emit(current > 0 ? current : 100); }
+    private void HiddenGap() { Emit(102); flow = flow.Select((f, i) => i == flow.Count - 2 ? f with { Discontinuous = true } : f).ToArray(); }
+    private void InvalidFlow() { Emit(102); flow = flow.Select((f, i) => i == flow.Count - 1 ? f with { BuyQuote = -1 } : f).ToArray(); }
+    private void Repeat() { candles = candles.ToArray(); flow = flow.ToArray(); }
+    private void SwitchSymbol() { symbol = symbol == "SOLUSDT" ? "ETHUSDT" : "SOLUSDT"; Seed(); }
+    private void SwitchScope() => scope = scope == "flow:tools-evidence" ? "flow:tools-other" : "flow:tools-evidence";
+}

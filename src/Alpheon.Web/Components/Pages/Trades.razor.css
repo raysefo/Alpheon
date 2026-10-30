@@ -1,0 +1,20 @@
+.trades-surface { min-inline-size: 0; }
+.table-tools { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.table-tools label { display: grid; gap: .4rem; min-inline-size: 0; flex: 1 1 14rem; font-size: .875rem; }
+.table-tools input, .table-tools select { inline-size: 100%; min-block-size: 2.75rem; font-size: 1rem; }
+.table-tools .button { min-block-size: 2.75rem; }
+@media (max-width: 47.99rem) { .table-tools .button { flex: 1 1 100%; } }
+.trade-result-count { padding: 0 1.25rem; color: var(--app-muted); font-size: .875rem; }
+.mobile-data-card p { margin-block: .5rem; }
+.mobile-data-card dd, .data-table td { overflow-wrap: anywhere; }
+.data-table { table-layout: fixed; min-inline-size: 0; }
+.data-table th, .data-table td { white-space: normal; }
+.data-table th:first-child { inline-size: 9rem; }
+.data-table th:nth-child(2), .data-table th:nth-child(4) { inline-size: 5.25rem; }
+.data-table th:nth-child(3), .data-table th:nth-child(6) { inline-size: 8rem; }
+.data-table th:nth-child(5) { inline-size: 7rem; }
+.data-table th:last-child { inline-size: 20%; }
+.mobile-data-card .progressive-panel { margin-block-start: .75rem; }
+.table-scroll { display: none; }
+.mobile-card-list { display: grid; gap: 1rem; }
+@media (min-width: 80rem) { .table-scroll { display: block; } .mobile-card-list { display: none; } }

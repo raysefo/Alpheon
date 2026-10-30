@@ -156,7 +156,12 @@ def run_walk_forward(
             symbol: frame[(frame["timestamp"] >= context_start) & (frame["timestamp"] <= test_end)].copy()
             for symbol, frame in funding.items()
         }
-        state, equity = BacktestRunner(config).run(window_data, window_btc, funding_frames=window_funding)
+        state, equity = BacktestRunner(config).run(
+            window_data,
+            window_btc,
+            funding_frames=window_funding,
+            trade_start_at=test_start,
+        )
         window_report = calculate_report(state, equity, config)
         window_report["window"] = window + 1
         window_report["start"] = str(test_start)
@@ -193,11 +198,11 @@ def evaluate_acceptance(
         "En az 3 yıllık veri": (days_back >= 1095, f"{days_back} gün"),
         "Kapanmış işlem net PnL pozitif": (
             float(base_report.get("net_pnl", 0.0)) > 0,
-            f"{float(base_report.get('net_pnl', 0.0)):+.2f} USDT",
+            f"{float(base_report.get('net_pnl', 0.0)):+.2f} {config.settlement_asset}",
         ),
         "Portföy MTM PnL pozitif": (
             float(base_report.get("portfolio_net_pnl", 0.0)) > 0,
-            f"{float(base_report.get('portfolio_net_pnl', 0.0)):+.2f} USDT",
+            f"{float(base_report.get('portfolio_net_pnl', 0.0)):+.2f} {config.settlement_asset}",
         ),
         "Profit factor >= 1.20": (
             profit_factor is not None and float(profit_factor) >= 1.20,
