@@ -1,5 +1,7 @@
 # Alpheon
 
+> **Dil / Language:** Türkçe | [English README](README.en.md)
+
 Alpheon Binance USDⓈ-M perpetual futures verisiyle 1x long/short paper trading ve tarihsel backtest kullanır. Bu proje gerçek emir göndermez. Henüz onaylanmamış `mtf-liquid-v2` aday profil kapanmış `1H` breakout/geri-alım tetiklerini yalnızca kapanmış son `4H` BTC ve coin rejimiyle birleştirir. Stop ölçeği 1H gürültüsüne daralmaması için 1H ve 4H ATR'nin güvenli üst sınırından türetilir. Aktif ve yeterince eski sözleşmeler arasından önceki 30 günlük quote volume'a göre günlük en likit 20 coin seçilir.
 
 Profil en fazla iki pozisyon taşır; işlem başına stop riski `%1`, toplam açık risk `%2`, coin başına nominal tahsis `%50` ve toplam nominal tahsis `%90` ile sınırlıdır. Bu sınırlar ve geçmiş sonuçlar kâr garantisi değildir.
