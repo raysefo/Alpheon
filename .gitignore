@@ -1,8 +1,14 @@
 __pycache__/
 *.py[cod]
-trade_state.db*
+.pytest_cache/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
 *.lock
-dry_run_bot.log
+*.log
+.playwright-mcp/
+.playwright-cli/
 reports/
 bin/
 obj/
@@ -10,5 +16,8 @@ obj/
 *.user
 workspaces/
 src/Alpheon.Web/App_Data/
+src/Alpheon.Web/appsettings.Development.json
 tools/Alpheon.UiPreview/App_Data/
 paper_engine_settings.json
+tmp/
+output/

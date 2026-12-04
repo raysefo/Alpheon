@@ -1,5 +1,7 @@
 # Alpheon
 
+> **Dil / Language:** Türkçe | [English README](README.en.md)
+
 Alpheon, Binance kataloğunda aktif olan spot veya perpetual işlem çiftleriyle sürümlü strateji, tarihsel backtest ve izole paper trading sunan bir SaaS uygulamasıdır. Web kullanıcısı USDT ile sınırlı değildir; stratejisinde desteklenen BTC, ETH, SOL gibi baz varlıkları ve TRY, USDC, FDUSD, BTC, ETH veya USDT gibi quote/settlement seçeneklerini arayıp çoklu seçebilir. Her sürüm, seçilen enstrümanların değişmez katalog snapshotını taşır. Askıya alınmış veya listeden kaldırılmış çiftler pasif ve Türkçe gerekçeli görünür; minimum emir filtresini geçmeyen ya da yeterli verisi bulunmayan çiftler seçime açılmaz.
 
 Coin kotası Strateji Stüdyosu'nda aktif plan adıyla görünür; kota dolduğunda yeni seçim UI'da kapanır ve snapshot/strateji servisleri aynı sınırı side effect'ten önce yeniden doğrular. Benchmark da katalogda gerçekten aktif bir paritedir ve snapshot'a dahil edilir; BTC/quote paritesi yoksa `BTCBTC` gibi sahte bir sembol üretmek yerine seçilen geçerli paritelerden biri kullanılır.
